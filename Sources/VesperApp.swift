@@ -2,15 +2,40 @@ import SwiftUI
 import AppKit
 import Carbon
 
-// MARK: - Native System Accent & Control Center Theme
-private enum VesperTheme {
-    static let accent = Color.accentColor
-    static let sliderFill = Color.white
-    static let cardFill = Color(nsColor: .controlBackgroundColor).opacity(0.45)
-    static let cardBorder = Color(nsColor: .separatorColor).opacity(0.45)
+// MARK: - Calm Optical Surface System (Strict 4px Grid & Nested Radii)
+private struct OpticalSurface {
+    let colorScheme: ColorScheme
+
+    var cardFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.72)
+    }
+    var cardActiveFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.095) : Color.white.opacity(0.95)
+    }
+    var cardBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.075)
+    }
+    var recessedTrack: Color {
+        colorScheme == .dark ? Color.black.opacity(0.26) : Color.black.opacity(0.06)
+    }
+    var segmentThumb: Color {
+        colorScheme == .dark ? Color.white.opacity(0.16) : Color.white
+    }
+    var segmentThumbBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.06)
+    }
+    var subtleShadow: Color {
+        colorScheme == .dark ? Color.black.opacity(0.24) : Color.black.opacity(0.08)
+    }
+    var statusGreen: Color {
+        colorScheme == .dark ? Color(red: 0.28, green: 0.82, blue: 0.48) : Color(red: 0.16, green: 0.68, blue: 0.36)
+    }
+    var statusSoft: Color {
+        colorScheme == .dark ? Color(red: 0.35, green: 0.74, blue: 0.86) : Color(red: 0.16, green: 0.56, blue: 0.70)
+    }
 }
 
-// MARK: - Apple Control Center Pill Slider (Dual-Layer Masked Contrast)
+// MARK: - Optical Control Center Capsule Slider (Dual-Layer Masked Contrast)
 struct ControlCenterSlider: View {
     let icon: String
     let value: Double
@@ -33,7 +58,7 @@ struct ControlCenterSlider: View {
     private func labelOverlay(iconColor: Color, textColor: Color, capWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(iconColor)
                 .frame(width: capWidth, height: capWidth)
             Spacer(minLength: 4)
@@ -51,27 +76,30 @@ struct ControlCenterSlider: View {
             let h = geo.size.height
             let hasFill = fraction > 0.005
             let fillW = hasFill ? max(h, w * CGFloat(fraction)) : 0
-            let trackBg = colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+            let trackBg = colorScheme == .dark ? Color.black.opacity(0.28) : Color.black.opacity(0.075)
             let fillColor = useAccentFill
                 ? Color.accentColor
-                : (colorScheme == .dark ? Color.white.opacity(0.92) : Color.white)
-            let trackIconColor: Color = disabled ? .secondary : Color.primary.opacity(0.65)
-            let trackTextColor: Color = disabled ? .secondary : Color.primary.opacity(0.78)
-            let fillIconColor: Color = disabled ? .secondary : (useAccentFill ? .white : Color.black.opacity(0.78))
+                : (colorScheme == .dark ? Color.white.opacity(0.94) : Color.white)
+            let trackIconColor: Color = disabled ? .secondary : Color.primary.opacity(0.55)
+            let trackTextColor: Color = disabled ? .secondary : Color.primary.opacity(0.68)
+            let fillIconColor: Color = disabled ? .secondary : (useAccentFill ? .white : Color.black.opacity(0.76))
             let fillTextColor: Color = disabled ? .secondary : (useAccentFill ? .white : Color.black.opacity(0.82))
 
             ZStack(alignment: .leading) {
                 Capsule().fill(trackBg)
 
-                // Base labels visible over the unfilled track
                 labelOverlay(iconColor: trackIconColor, textColor: trackTextColor, capWidth: h)
 
-                // Filled capsule + fill-contrast labels clipped cleanly to the exact fill shape
                 if hasFill {
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(disabled ? Color.gray.opacity(0.3) : fillColor)
-                            .shadow(color: Color.black.opacity(colorScheme == .light ? 0.10 : 0.18), radius: 1.5, x: 0, y: 0.5)
+                            .shadow(
+                                color: Color.black.opacity(colorScheme == .light ? 0.10 : 0.22),
+                                radius: colorScheme == .light ? 2.0 : 1.5,
+                                x: 0,
+                                y: 0.5
+                            )
                             .frame(width: fillW)
 
                         labelOverlay(iconColor: fillIconColor, textColor: fillTextColor, capWidth: h)
@@ -87,7 +115,12 @@ struct ControlCenterSlider: View {
             }
             .overlay(
                 Capsule()
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(isDragging ? 0.65 : 0.35), lineWidth: 0.75)
+                    .strokeBorder(
+                        colorScheme == .dark
+                            ? Color.white.opacity(isDragging ? 0.22 : 0.08)
+                            : Color.black.opacity(isDragging ? 0.16 : 0.07),
+                        lineWidth: 0.75
+                    )
             )
             .contentShape(Capsule())
             .gesture(
@@ -104,366 +137,652 @@ struct ControlCenterSlider: View {
                     }
             )
         }
-        .frame(height: 26)
-        .opacity(disabled ? 0.5 : 1.0)
+        .frame(height: 28)
+        .opacity(disabled ? 0.45 : 1.0)
     }
 }
 
-// MARK: - Compact Universal Popover View (Control Center Aesthetic)
+// MARK: - Recessed Native Segmented Track (Zero Pill Soup, Elevated Neutral Thumb)
+private struct SegmentedTrack<Item: Identifiable>: View {
+    let items: [Item]
+    let selectedID: Item.ID?
+    let label: (Item) -> String
+    let tooltip: (Item) -> String
+    var monospaced: Bool = true
+    let onSelect: (Item) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredID: Item.ID? = nil
+
+    var body: some View {
+        let surf = OpticalSurface(colorScheme: colorScheme)
+        HStack(spacing: 2) {
+            ForEach(items) { item in
+                let isSelected = selectedID == item.id
+                let isHovered = hoveredID == item.id && !isSelected
+                Button(action: { onSelect(item) }) {
+                    Text(label(item))
+                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium, design: monospaced ? .rounded : .default))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    isSelected
+                                        ? surf.segmentThumb
+                                        : (isHovered ? Color.primary.opacity(0.05) : Color.clear)
+                                )
+                                .shadow(
+                                    color: isSelected ? surf.subtleShadow : Color.clear,
+                                    radius: colorScheme == .light ? 2.0 : 1.0,
+                                    x: 0,
+                                    y: 0.5
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(isSelected ? surf.segmentThumbBorder : Color.clear, lineWidth: 0.6)
+                        )
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
+                }
+                .help(tooltip(item))
+            }
+        }
+        .padding(2)
+        .background(surf.recessedTrack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(surf.cardBorder.opacity(0.75), lineWidth: 0.5)
+        )
+    }
+}
+
+// MARK: - Control Center Circular-Badge Mode Tile (Quiet Chrome + Restrained Accent)
+private struct ControlCenterModeTile: View {
+    let icon: String
+    let label: String
+    @Binding var isOn: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        let surf = OpticalSurface(colorScheme: colorScheme)
+        Button(action: {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
+            isOn.toggle()
+        }) {
+            HStack(spacing: 7) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            isOn
+                                ? Color.accentColor
+                                : Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08)
+                        )
+                    Image(systemName: icon)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isOn ? Color.white : Color.secondary)
+                }
+                .frame(width: 22, height: 22)
+
+                Text(label)
+                    .font(.system(size: 11, weight: isOn ? .semibold : .medium))
+                    .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        isOn
+                            ? surf.cardActiveFill
+                            : (isHovered ? surf.cardActiveFill.opacity(0.8) : surf.cardFill)
+                    )
+                    .shadow(
+                        color: colorScheme == .light ? surf.subtleShadow.opacity(isOn ? 0.9 : 0.5) : Color.clear,
+                        radius: 2,
+                        x: 0,
+                        y: 1
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(surf.cardBorder, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Subtle Header Action Icon Button
+private struct HeaderIconButton: View {
+    let icon: String
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText)
+    }
+}
+
+// MARK: - Keyboard Keycap Badge (Used inside Advanced Drawer)
+private struct KeyCap: View {
+    let text: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08), lineWidth: 0.5)
+            )
+    }
+}
+
+// MARK: - Native NSMenu Anchor + Action Target (Pixel-Perfect Custom Label + True macOS Menu)
+private final class MenuActionTarget: NSObject {
+    let handler: () -> Void
+    init(_ handler: @escaping () -> Void) { self.handler = handler }
+    @objc func invoke() { handler() }
+}
+
+private struct MenuAnchorView: NSViewRepresentable {
+    @Binding var anchorView: NSView?
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView(frame: .zero)
+        DispatchQueue.main.async { anchorView = v }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if anchorView !== nsView {
+            DispatchQueue.main.async { anchorView = nsView }
+        }
+    }
+}
+
+// MARK: - Compact Native Resolution Dropdown Menu (Header Inline Pill)
+private struct ResolutionMenuButton: View {
+    let currentLabel: String
+    let modes: [HiDPIResolution]
+    let activeID: String?
+    let onSelect: (HiDPIResolution) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    @State private var anchorView: NSView? = nil
+    @State private var retainedTargets: [MenuActionTarget] = []
+
+    private func showNativeMenu() {
+        guard let anchor = anchorView else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        var targets: [MenuActionTarget] = []
+
+        for res in modes {
+            let target = MenuActionTarget { onSelect(res) }
+            targets.append(target)
+            let item = NSMenuItem(title: res.hint, action: #selector(MenuActionTarget.invoke), keyEquivalent: "")
+            item.target = target
+            item.state = (activeID == res.id) ? .on : .off
+            menu.addItem(item)
+        }
+        retainedTargets = targets
+        let popY: CGFloat = anchor.isFlipped ? (anchor.bounds.height + 4) : -4
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: popY), in: anchor)
+    }
+
+    var body: some View {
+        Button(action: showNativeMenu) {
+            HStack(spacing: 4) {
+                Text(currentLabel)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        Color.primary.opacity(
+                            colorScheme == .dark
+                                ? (isHovered ? 0.13 : 0.08)
+                                : (isHovered ? 0.10 : 0.06)
+                        )
+                    )
+            )
+            .background(MenuAnchorView(anchorView: $anchorView))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { isHovered = $0 }
+        .help(L("scale.label"))
+    }
+}
+
+// MARK: - Compact Universal Popover View (Calm Optical Control Center Aesthetic)
 struct VesperPopoverView: View {
     @ObservedObject var controller: DisplayController
-    @State private var showMore: Bool = false
+    @State private var showMore: Bool
+    @State private var hoveredPresetID: String? = nil
+    @State private var isDrawerHovered: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
     var onLayoutChange: (() -> Void)?
+
+    init(controller: DisplayController, initialShowMore: Bool = false, onLayoutChange: (() -> Void)? = nil) {
+        self.controller = controller
+        self._showMore = State(initialValue: initialShowMore)
+        self.onLayoutChange = onLayoutChange
+    }
+
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0"
+    }
 
     private var drawerCollapsedLabel: String {
         let hasDDC = controller.externalDisplays.contains { $0.backend == .ddc }
         return hasDDC ? L("more.show") : L("more.show.simple")
     }
 
-    private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-    }
-
     var body: some View {
-        VStack(spacing: 10) {
-            // Top Bar
+        let surf = OpticalSurface(colorScheme: colorScheme)
+
+        VStack(spacing: 12) {
+            // 1. Quiet Header Bar
             HStack(spacing: 6) {
                 Image(systemName: "moon.stars.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Vesper")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
                     Text("v\(appVersion)")
                         .font(.system(size: 10, weight: .medium, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                 }
                 Spacer()
-                Button(action: { controller.refreshHardware(forceCapabilityProbe: true) }) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                        .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(L("refresh.help"))
-
-                Button(action: { NSApp.terminate(nil) }) {
-                    Image(systemName: "power")
-                        .font(.system(size: 11, weight: .medium))
-                        .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(L("quit.help"))
-            }
-
-            // Dynamic External Monitor Cards (supports 0, 1, or N displays of any brand/aspect ratio!)
-            ForEach(controller.externalDisplays) { disp in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text(disp.name)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: 4)
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(disp.backend.isHardware ? Color.green : Color.teal)
-                                .frame(width: 6, height: 6)
-                            Text(disp.backend.badgeText)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        }
+                HStack(spacing: 2) {
+                    HeaderIconButton(icon: "arrow.clockwise", helpText: L("refresh.help")) {
+                        controller.refreshHardware(forceCapabilityProbe: true)
                     }
+                    HeaderIconButton(icon: "power", helpText: L("quit.help")) {
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
 
-                    ControlCenterSlider(
-                        icon: "sun.max.fill",
-                        value: disp.brightness,
-                        range: 0...100,
-                        valueText: "\(Int(disp.brightness))%"
-                    ) { controller.setExternalBrightness($0, for: disp.id) }
-
-                    if !disp.availableResolutions.isEmpty {
-                        HStack(spacing: 5) {
-                            Text(L("scale.label"))
-                                .font(.system(size: 10.5, weight: .medium))
+            // 2. Display Cards (External Monitors + Built-in Display)
+            VStack(spacing: 8) {
+                ForEach(controller.externalDisplays) { disp in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "display")
+                                .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
-                            Spacer()
-                            ForEach(disp.availableResolutions) { res in
-                                let selected = disp.activeResolutionID == res.id
-                                Button(action: { controller.setHiDPIResolution(res, for: disp.id, isBuiltIn: false) }) {
-                                    Text(res.shortLabel)
-                                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium, design: .rounded))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .background(
-                                            Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.07))
-                                        )
-                                        .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.88))
+                                .frame(width: 14)
+                            Text(disp.name)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 6)
+                            if !disp.availableResolutions.isEmpty {
+                                ResolutionMenuButton(
+                                    currentLabel: disp.activeResolutionLabel ?? L("scale.label"),
+                                    modes: disp.availableResolutions,
+                                    activeID: disp.activeResolutionID
+                                ) { res in
+                                    controller.setHiDPIResolution(res, for: disp.id, isBuiltIn: false)
+                                }
+                            }
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(disp.backend.isHardware ? surf.statusGreen : surf.statusSoft)
+                                    .frame(width: 5.5, height: 5.5)
+                                Text(disp.backend.badgeText)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .fixedSize()
+                        }
+
+                        ControlCenterSlider(
+                            icon: "sun.max.fill",
+                            value: disp.brightness,
+                            range: 0...100,
+                            valueText: "\(Int(disp.brightness))%"
+                        ) { controller.setExternalBrightness($0, for: disp.id) }
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(surf.cardFill)
+                            .shadow(
+                                color: colorScheme == .light ? surf.subtleShadow.opacity(0.6) : Color.clear,
+                                radius: 2,
+                                x: 0,
+                                y: 1
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(surf.cardBorder, lineWidth: 0.75)
+                    )
+                }
+
+                // Built-in Mac Display Card
+                if controller.builtInAvailable {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "laptopcomputer")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 14)
+                            Text(controller.builtInName)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 6)
+                            if !controller.builtInResolutions.isEmpty {
+                                ResolutionMenuButton(
+                                    currentLabel: controller.activeBuiltInResolutionLabel ?? L("scale.label"),
+                                    modes: controller.builtInResolutions,
+                                    activeID: controller.activeBuiltInResolutionID
+                                ) { res in
+                                    controller.setBuiltInHiDPIResolution(res)
+                                }
+                            }
+                            if controller.canBlackoutBuiltIn {
+                                Button(action: { controller.toggleBuiltInBlackout() }) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: controller.isBuiltInBlackout ? "sun.max.fill" : "moon.fill")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                        Text(controller.isBuiltInBlackout ? L("builtin.wake") : L("builtin.blackout"))
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .padding(.horizontal, 7.5)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(
+                                                controller.isBuiltInBlackout
+                                                    ? Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14)
+                                                    : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
+                                            )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(
+                                                controller.isBuiltInBlackout
+                                                    ? Color.accentColor.opacity(0.45)
+                                                    : Color.clear,
+                                                lineWidth: 0.6
+                                            )
+                                    )
+                                    .foregroundStyle(controller.isBuiltInBlackout ? Color.accentColor : Color.secondary)
                                 }
                                 .buttonStyle(.plain)
-                                .help(res.hint)
+                                .fixedSize()
+                                .help(L("builtin.blackout.help"))
                             }
                         }
+
+                        ControlCenterSlider(
+                            icon: "laptopcomputer",
+                            value: controller.builtInBrightness,
+                            range: 0...100,
+                            valueText: controller.isBuiltInBlackout ? L("builtin.off") : "\(Int(controller.builtInBrightness))%"
+                        ) { controller.setBuiltInBrightness($0) }
                     }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(surf.cardFill)
+                            .shadow(
+                                color: colorScheme == .light ? surf.subtleShadow.opacity(0.6) : Color.clear,
+                                radius: 2,
+                                x: 0,
+                                y: 1
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(surf.cardBorder, lineWidth: 0.75)
+                    )
                 }
-                .padding(11)
-                .background(VesperTheme.cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VesperTheme.cardBorder, lineWidth: 0.6))
             }
 
-            // Built-in Mac Display Card (MacBook Air / MacBook Pro / iMac; auto-hidden on Mac mini / Studio / Clamshell)
-            if controller.builtInAvailable {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(controller.builtInName)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .lineLimit(1)
-                        Spacer()
-                        if controller.canBlackoutBuiltIn {
-                            Button(action: { controller.toggleBuiltInBlackout() }) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: controller.isBuiltInBlackout ? "sun.max.fill" : "moon.fill")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                    Text(controller.isBuiltInBlackout ? L("builtin.wake") : L("builtin.blackout"))
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3.5)
-                                .background(
-                                    Capsule().fill(controller.isBuiltInBlackout ? Color.accentColor : Color.primary.opacity(0.09))
-                                )
-                                .foregroundStyle(controller.isBuiltInBlackout ? Color.white : Color.primary)
-                            }
-                            .buttonStyle(.plain)
-                            .help(L("builtin.blackout.help"))
-                        }
-                    }
-
-                    ControlCenterSlider(
-                        icon: "laptopcomputer",
-                        value: controller.builtInBrightness,
-                        range: 0...100,
-                        valueText: controller.isBuiltInBlackout ? L("builtin.off") : "\(Int(controller.builtInBrightness))%"
-                    ) { controller.setBuiltInBrightness($0) }
-
-                    if !controller.builtInResolutions.isEmpty {
-                        HStack(spacing: 5) {
-                            Text(L("scale.label"))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            ForEach(controller.builtInResolutions) { res in
-                                let selected = controller.activeBuiltInResolutionID == res.id
-                                Button(action: { controller.setBuiltInHiDPIResolution(res) }) {
-                                    Text(res.shortLabel)
-                                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium, design: .rounded))
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 3.5)
-                                        .background(
-                                            Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.07))
-                                        )
-                                        .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.88))
-                                }
-                                .buttonStyle(.plain)
-                                .help(res.hint)
-                            }
-                        }
-                    }
-                }
-                .padding(11)
-                .background(VesperTheme.cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VesperTheme.cardBorder, lineWidth: 0.6))
-            }
-
-            // 4 Scene Chips (Horizontal Row)
-            HStack(spacing: 6) {
+            // 3. Unified Scene Strip (Quiet Surface + Nested 8pt Radius + Accent Icon)
+            HStack(spacing: 4) {
                 ForEach(DisplayController.presets) { preset in
                     let active = controller.activePresetID == preset.id
+                    let hovered = hoveredPresetID == preset.id && !active
                     Button(action: { controller.applyPreset(preset) }) {
                         VStack(spacing: 4) {
                             Image(systemName: preset.icon)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? Color.accentColor : Color.secondary)
                             Text(preset.name)
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? Color.primary : Color.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(active ? Color.accentColor : VesperTheme.cardFill)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(
+                                    active
+                                        ? surf.segmentThumb
+                                        : (hovered ? Color.primary.opacity(0.05) : Color.clear)
+                                )
+                                .shadow(
+                                    color: active ? surf.subtleShadow : Color.clear,
+                                    radius: colorScheme == .light ? 2.0 : 1.0,
+                                    x: 0,
+                                    y: 0.5
+                                )
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(active ? Color.clear : VesperTheme.cardBorder, lineWidth: 0.6)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(active ? surf.segmentThumbBorder : Color.clear, lineWidth: 0.6)
                         )
-                        .foregroundStyle(active ? Color.white : Color.primary.opacity(0.88))
                     }
                     .buttonStyle(.plain)
-                }
-            }
-
-            // Compact Quick Toggle Pills (Sync auto-hides when only 1 display is active)
-            HStack(spacing: 6) {
-                if controller.totalDisplayCount >= 2 {
-                    QuickPillToggle(icon: "link", label: L("toggle.sync"), isOn: $controller.syncToMac)
-                }
-                QuickPillToggle(icon: "sunset.fill", label: L("toggle.sunset"), isOn: $controller.sunsetAutoDim)
-                QuickPillToggle(icon: "cup.and.saucer.fill", label: L("toggle.awake"), isOn: $controller.keepAwake)
-            }
-
-            // Collapsible Drawer Toggle
-            Button(action: {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    showMore.toggle()
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    onLayoutChange?()
-                }
-            }) {
-                HStack(spacing: 4) {
-                    Text(showMore ? L("more.hide") : drawerCollapsedLabel)
-                        .font(.system(size: 10.5, weight: .medium))
-                    Spacer()
-                    Image(systemName: showMore ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-            .buttonStyle(.plain)
-
-            // Collapsible Advanced Controls
-            if showMore {
-                VStack(alignment: .leading, spacing: 9) {
-                    // Display selector when 2+ DDC external displays are connected
-                    let ddcDisplays = controller.externalDisplays.filter { $0.backend == .ddc }
-                    if ddcDisplays.count >= 2 {
-                        HStack(spacing: 5) {
-                            ForEach(ddcDisplays) { d in
-                                let selected = controller.activeAdvancedDisplay?.id == d.id
-                                Button(action: { controller.selectedAdvancedDisplayID = d.id }) {
-                                    Text(d.name)
-                                        .font(.system(size: 10, weight: selected ? .semibold : .medium))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(
-                                            Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.07))
-                                        )
-                                        .foregroundStyle(selected ? Color.white : Color.primary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            Spacer(minLength: 0)
-                        }
+                    .onHover { h in
+                        hoveredPresetID = h ? preset.id : (hoveredPresetID == preset.id ? nil : hoveredPresetID)
                     }
-
-                    if let adv = controller.activeAdvancedDisplay, adv.backend == .ddc, adv.supportsContrast {
-                        ControlCenterSlider(
-                            icon: "circle.lefthalf.filled",
-                            value: adv.contrast,
-                            range: 0...100,
-                            valueText: L("contrast.value", Int(adv.contrast))
-                        ) { controller.setExternalContrast($0, for: adv.id) }
-                    }
-
-                    ControlCenterSlider(
-                        icon: "moon.fill",
-                        value: controller.extraDim,
-                        range: 0...0.55,
-                        valueText: controller.extraDim > 0.01 ? L("dimmer.on", Int(controller.extraDim * 100)) : L("dimmer.off"),
-                        useAccentFill: true
-                    ) { controller.setExtraDim($0) }
-
-                    if let adv = controller.activeAdvancedDisplay, adv.backend == .ddc, !adv.availableInputs.isEmpty {
-                        HStack(spacing: 5) {
-                            Text(L("input.label"))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            ForEach(adv.availableInputs) { src in
-                                let selected = adv.activeInput == src.code
-                                Button(action: { controller.setInputSource(src, for: adv.id) }) {
-                                    Text(src.label)
-                                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .background(
-                                            Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.08))
-                                        )
-                                        .foregroundStyle(selected ? Color.white : Color.primary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-
-                    Toggle(isOn: Binding(
-                        get: { controller.launchAtLogin },
-                        set: { controller.toggleLaunchAtLogin($0) }
-                    )) {
-                        Label(L("launch.at.login"), systemImage: "arrow.up.forward.app")
-                            .font(.system(size: 11))
-                    }
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .padding(.top, 2)
                 }
-                .padding(11)
-                .background(VesperTheme.cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VesperTheme.cardBorder, lineWidth: 0.6))
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
-
-            // Subtle Gesture Hint
-            HStack {
-                Text(controller.canBlackoutBuiltIn ? L("hint.gestures") : L("hint.gestures.single"))
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary.opacity(0.75))
-                Spacer()
-            }
-            .padding(.horizontal, 2)
-        }
-        .padding(13)
-        .frame(width: 312)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct QuickPillToggle: View {
-    let icon: String
-    let label: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Button(action: {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-            isOn.toggle()
-        }) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(label)
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
+            .padding(4)
             .background(
-                Capsule().fill(isOn ? Color.accentColor : VesperTheme.cardFill)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(surf.cardFill)
+                    .shadow(
+                        color: colorScheme == .light ? surf.subtleShadow.opacity(0.5) : Color.clear,
+                        radius: 2,
+                        x: 0,
+                        y: 1
+                    )
             )
             .overlay(
-                Capsule().strokeBorder(isOn ? Color.clear : VesperTheme.cardBorder, lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(surf.cardBorder, lineWidth: 0.75)
             )
-            .foregroundStyle(isOn ? Color.white : Color.primary.opacity(0.85))
+
+            // 4. Control Center Mode Tiles (22px Circular Accent Badge)
+            HStack(spacing: 8) {
+                if controller.totalDisplayCount >= 2 {
+                    ControlCenterModeTile(icon: "link", label: L("toggle.sync"), isOn: $controller.syncToMac)
+                }
+                ControlCenterModeTile(icon: "sunset.fill", label: L("toggle.sunset"), isOn: $controller.sunsetAutoDim)
+                ControlCenterModeTile(icon: "cup.and.saucer.fill", label: L("toggle.awake"), isOn: $controller.keepAwake)
+            }
+
+            // 5. Quiet Disclosure Footer & Advanced Controls Drawer
+            VStack(spacing: 8) {
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showMore.toggle()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        onLayoutChange?()
+                    }
+                }) {
+                    HStack(spacing: 6) {
+                        Text(showMore ? L("more.hide") : drawerCollapsedLabel)
+                            .font(.system(size: 10.5, weight: .medium))
+                        Spacer()
+                        Image(systemName: showMore ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(isDrawerHovered ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isDrawerHovered ? Color.primary.opacity(0.05) : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+                .onHover { isDrawerHovered = $0 }
+
+                if showMore {
+                    VStack(alignment: .leading, spacing: 10) {
+                        let ddcDisplays = controller.externalDisplays.filter { $0.backend == .ddc }
+                        if ddcDisplays.count >= 2 {
+                            SegmentedTrack(
+                                items: ddcDisplays,
+                                selectedID: controller.activeAdvancedDisplay?.id,
+                                label: { $0.name },
+                                tooltip: { $0.name },
+                                monospaced: false
+                            ) { d in
+                                controller.selectedAdvancedDisplayID = d.id
+                            }
+                        }
+
+                        if let adv = controller.activeAdvancedDisplay, adv.backend == .ddc, adv.supportsContrast {
+                            ControlCenterSlider(
+                                icon: "circle.lefthalf.filled",
+                                value: adv.contrast,
+                                range: 0...100,
+                                valueText: L("contrast.value", Int(adv.contrast))
+                            ) { controller.setExternalContrast($0, for: adv.id) }
+                        }
+
+                        ControlCenterSlider(
+                            icon: "moon.fill",
+                            value: controller.extraDim,
+                            range: 0...0.55,
+                            valueText: controller.extraDim > 0.01 ? L("dimmer.on", Int(controller.extraDim * 100)) : L("dimmer.off"),
+                            useAccentFill: true
+                        ) { controller.setExtraDim($0) }
+
+                        if let adv = controller.activeAdvancedDisplay, adv.backend == .ddc, !adv.availableInputs.isEmpty {
+                            HStack(spacing: 10) {
+                                Text(L("input.label"))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize()
+                                SegmentedTrack(
+                                    items: adv.availableInputs,
+                                    selectedID: adv.activeInput,
+                                    label: { $0.label },
+                                    tooltip: { $0.label },
+                                    monospaced: false
+                                ) { src in
+                                    controller.setInputSource(src, for: adv.id)
+                                }
+                            }
+                        }
+
+                        Divider().opacity(0.45)
+
+                        HStack {
+                            Text(L("launch.at.login"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.primary.opacity(0.9))
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { controller.launchAtLogin },
+                                set: { controller.toggleLaunchAtLogin($0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                        }
+
+                        // Clean Keyboard Keycaps Legend tucked neatly inside drawer
+                        HStack(spacing: 6) {
+                            KeyCap(text: "⌃⌥↑↓")
+                            if controller.canBlackoutBuiltIn {
+                                KeyCap(text: "⌃⌥B")
+                            }
+                            Spacer()
+                            Text(controller.canBlackoutBuiltIn ? L("hint.gestures") : L("hint.gestures.single"))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(surf.cardFill)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(surf.cardBorder, lineWidth: 0.75)
+                    )
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .padding(16)
+        .frame(width: 344)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

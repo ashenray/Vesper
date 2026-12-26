@@ -36,8 +36,8 @@
 "dimmer.off" = "Dim Off";
 "input.label" = "Input";
 "launch.at.login" = "Launch Vesper at Login";
-"hint.gestures" = "Scroll icon to dim · Right-click blackout · ⌃⌥↑/↓";
-"hint.gestures.single" = "Scroll icon to dim · ⌃⌥↑/↓";
+"hint.gestures" = "Scroll icon · Right-click blackout";
+"hint.gestures.single" = "Scroll icon to adjust brightness";
 
 /* HUD Notifications */
 "hud.sync.title" = "Synced Displays";

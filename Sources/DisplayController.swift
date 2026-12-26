@@ -253,7 +253,7 @@ enum DynamicHiDPI {
         var working: [DisplayModeCandidate]
         if hidpiUsable.count >= 2 {
             working = hidpiUsable
-            // For 2K (2560x1440) or 3440x1440 ultrawides with < maxCount HiDPI modes, append native 1x mode as "More Space"
+            // Always offer native 1x resolution (e.g. 3840×2160 on 4K, 3440×1440 on UW) at the top end of the dropdown
             if !isBuiltIn && working.count < maxCount, let n1 = native1xW {
                 if let native1x = candidates.first(where: { !$0.isHiDPI && $0.width == n1 && $0.width > (working.last?.width ?? 0) }) {
                     working.append(native1x)
@@ -315,12 +315,11 @@ enum DynamicHiDPI {
             chosen.sort { $0.width < $1.width }
         }
 
-        let isStandard16x9Landscape = !isBuiltIn && !isPortrait && abs(targetAspect - (16.0 / 9.0)) < 0.04
         return chosen.map { m in
-            let label = isStandard16x9Landscape ? "\(m.height)p" : "\(m.width)"
+            let label = "\(m.width)×\(m.height)"
             let hzStr = m.refreshRate >= 1 ? " · \(Int(m.refreshRate.rounded()))Hz" : ""
             let hiStr = m.isHiDPI ? " HiDPI" : ""
-            let hint = "\(m.width)×\(m.height)\(hiStr)\(hzStr)"
+            let hint = "\(label)\(hiStr)\(hzStr)"
             return HiDPIResolution(
                 width: m.width,
                 height: m.height,
@@ -332,8 +331,8 @@ enum DynamicHiDPI {
         }
     }
 
-    static func discover(for displayID: CGDirectDisplayID, isBuiltIn: Bool, maxCount: Int) -> (modes: [HiDPIResolution], activeID: String?) {
-        guard let cur = CGDisplayCopyDisplayMode(displayID) else { return ([], nil) }
+    static func discover(for displayID: CGDirectDisplayID, isBuiltIn: Bool, maxCount: Int) -> (modes: [HiDPIResolution], activeID: String?, activeLabel: String?) {
+        guard let cur = CGDisplayCopyDisplayMode(displayID) else { return ([], nil, nil) }
         let curCand = DisplayModeCandidate(
             width: cur.width,
             height: cur.height,
@@ -341,9 +340,10 @@ enum DynamicHiDPI {
             pixelHeight: cur.pixelHeight,
             refreshRate: cur.refreshRate
         )
+        let activeLabel = "\(cur.width)×\(cur.height)"
         let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
         guard let cgModes = CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode] else {
-            return ([], curCand.id)
+            return ([], curCand.id, activeLabel)
         }
         let all = cgModes.map {
             DisplayModeCandidate(
@@ -355,7 +355,7 @@ enum DynamicHiDPI {
             )
         }
         let presets = selectPresets(from: all, current: curCand, isBuiltIn: isBuiltIn, maxCount: maxCount)
-        return (presets, curCand.id)
+        return (presets, curCand.id, activeLabel)
     }
 }
 
@@ -391,6 +391,7 @@ struct ExternalDisplayState: Identifiable, Equatable {
     var activeInput: UInt16? = nil
     var availableResolutions: [HiDPIResolution] = []
     var activeResolutionID: String? = nil
+    var activeResolutionLabel: String? = nil
 }
 
 struct ScenePreset: Identifiable {
@@ -435,6 +436,7 @@ final class DisplayController: ObservableObject {
     }
     @Published var builtInResolutions: [HiDPIResolution] = []
     @Published var activeBuiltInResolutionID: String? = nil
+    @Published var activeBuiltInResolutionLabel: String? = nil
 
     @Published var activePresetID: String? = nil
 
@@ -675,13 +677,15 @@ final class DisplayController: ObservableObject {
                     isBuiltInBlackout = true
                 }
             }
-            let res = DynamicHiDPI.discover(for: bid, isBuiltIn: true, maxCount: 3)
+            let res = DynamicHiDPI.discover(for: bid, isBuiltIn: true, maxCount: 6)
             builtInResolutions = res.modes
             activeBuiltInResolutionID = res.activeID
+            activeBuiltInResolutionLabel = res.activeLabel
         } else {
             builtInAvailable = false
             builtInResolutions = []
             activeBuiltInResolutionID = nil
+            activeBuiltInResolutionLabel = nil
             isBuiltInBlackout = false
         }
 
@@ -694,11 +698,12 @@ final class DisplayController: ObservableObject {
 
         for id in extIDs {
             let name = screenName(for: id)
-            let discovered = DynamicHiDPI.discover(for: id, isBuiltIn: false, maxCount: 4)
+            let discovered = DynamicHiDPI.discover(for: id, isBuiltIn: false, maxCount: 8)
             var state = existingByID[id] ?? ExternalDisplayState(id: id, name: name, backend: .softwareFallback)
             state.name = name
             state.availableResolutions = discovered.modes
             state.activeResolutionID = discovered.activeID
+            state.activeResolutionLabel = discovered.activeLabel
 
             // Check Native DisplayServices first (Apple Studio Display, Pro Display XDR, LG UltraFine)
             if nativeBrightness.supportsNativeBrightness(id), let br = nativeBrightness.getBrightness(id) {
@@ -1162,11 +1167,16 @@ final class DisplayController: ObservableObject {
         guard CGBeginDisplayConfiguration(&config) == .success, let cfg = config else { return }
         CGConfigureDisplayWithDisplayMode(cfg, displayID, targetMode, nil)
         if CGCompleteDisplayConfiguration(cfg, .permanently) == .success {
+            let dimLabel = "\(res.width)×\(res.height)"
             if isBuiltIn {
                 activeBuiltInResolutionID = res.id
+                activeBuiltInResolutionLabel = dimLabel
                 HUDWindow.shared.show(icon: "laptopcomputer", title: builtInName, progress: nil, subtitle: res.hint)
             } else {
-                updateExternal(displayID) { $0.activeResolutionID = res.id }
+                updateExternal(displayID) {
+                    $0.activeResolutionID = res.id
+                    $0.activeResolutionLabel = dimLabel
+                }
                 let name = externalDisplays.first(where: { $0.id == displayID })?.name ?? L("display.external.default")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                     self?.applyExtraDimOverlays()

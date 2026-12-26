@@ -36,8 +36,8 @@
 "dimmer.off" = "暗膜 關";
 "input.label" = "輸入源";
 "launch.at.login" = "登入時自動啟動 Vesper";
-"hint.gestures" = "懸停圖示滾輪調亮 · 右鍵關副螢幕 · ⌃⌥↑/↓";
-"hint.gestures.single" = "懸停圖示滾輪調亮 · ⌃⌥↑/↓";
+"hint.gestures" = "滾輪調亮 · 右鍵關副螢幕";
+"hint.gestures.single" = "懸停圖示滾輪調亮";
 
 /* HUD Notifications */
 "hud.sync.title" = "多螢幕同步";

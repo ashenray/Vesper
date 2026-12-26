@@ -23,7 +23,7 @@ using WinForms = System.Windows.Forms;
 [assembly: AssemblyTitle("Vesper")]
 [assembly: AssemblyDescription("Native Display Controller for Windows")]
 [assembly: AssemblyProduct("Vesper")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace VesperWindows
 {
@@ -225,6 +225,8 @@ namespace VesperWindows
         public Color TrackBg;
         public Color PillBg;
         public Color SliderFill;
+        public Color SegmentThumb;
+        public Color CardActiveBg;
 
         public static SystemTheme ReadCurrent()
         {
@@ -233,26 +235,30 @@ namespace VesperWindows
             t.Accent = ReadAccentColor();
             if (t.IsDark)
             {
-                t.WindowBg = Color.FromArgb(244, 32, 32, 34);
-                t.CardBg = Color.FromArgb(145, 50, 50, 54);
-                t.CardBorder = Color.FromArgb(55, 255, 255, 255);
-                t.TextPrimary = Color.FromRgb(245, 245, 247);
-                t.TextSecondary = Color.FromRgb(165, 165, 172);
-                t.TextTertiary = Color.FromRgb(125, 125, 132);
-                t.TrackBg = Color.FromArgb(34, 255, 255, 255);
-                t.PillBg = Color.FromArgb(26, 255, 255, 255);
-                t.SliderFill = Color.FromArgb(238, 255, 255, 255);
+                t.WindowBg = Color.FromArgb(246, 32, 33, 36);
+                t.CardBg = Color.FromArgb(145, 48, 49, 54);
+                t.CardActiveBg = Color.FromArgb(180, 62, 64, 70);
+                t.CardBorder = Color.FromArgb(42, 255, 255, 255);
+                t.TextPrimary = Color.FromRgb(244, 245, 247);
+                t.TextSecondary = Color.FromRgb(162, 165, 174);
+                t.TextTertiary = Color.FromRgb(118, 122, 130);
+                t.TrackBg = Color.FromArgb(72, 0, 0, 0);
+                t.PillBg = Color.FromArgb(24, 255, 255, 255);
+                t.SegmentThumb = Color.FromArgb(46, 255, 255, 255);
+                t.SliderFill = Color.FromArgb(242, 255, 255, 255);
             }
             else
             {
-                t.WindowBg = Color.FromArgb(246, 243, 244, 247);
-                t.CardBg = Color.FromArgb(195, 255, 255, 255);
-                t.CardBorder = Color.FromArgb(30, 0, 0, 0);
+                t.WindowBg = Color.FromArgb(248, 242, 243, 246);
+                t.CardBg = Color.FromArgb(205, 255, 255, 255);
+                t.CardActiveBg = Color.FromArgb(245, 255, 255, 255);
+                t.CardBorder = Color.FromArgb(24, 0, 0, 0);
                 t.TextPrimary = Color.FromRgb(28, 28, 30);
-                t.TextSecondary = Color.FromRgb(102, 102, 108);
-                t.TextTertiary = Color.FromRgb(138, 138, 144);
-                t.TrackBg = Color.FromArgb(24, 0, 0, 0);
-                t.PillBg = Color.FromArgb(18, 0, 0, 0);
+                t.TextSecondary = Color.FromRgb(104, 106, 114);
+                t.TextTertiary = Color.FromRgb(142, 144, 152);
+                t.TrackBg = Color.FromArgb(20, 0, 0, 0);
+                t.PillBg = Color.FromArgb(15, 0, 0, 0);
+                t.SegmentThumb = Color.FromRgb(255, 255, 255);
                 t.SliderFill = Color.FromRgb(255, 255, 255);
             }
             return t;
@@ -1821,18 +1827,18 @@ namespace VesperWindows
             {
                 Text = "\uE708",
                 FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                FontSize = 14,
-                Foreground = new SolidColorBrush(th.Accent),
+                FontSize = 13.5,
+                Foreground = new SolidColorBrush(th.TextSecondary),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
             };
             Version ver = Assembly.GetExecutingAssembly().GetName().Version;
-            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.0.1";
+            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.1.0";
             TextBlock titleTb = new TextBlock
             {
                 Text = "Vesper",
                 FontFamily = new FontFamily("Segoe UI Semibold"),
-                FontSize = 14,
+                FontSize = 13.5,
                 Foreground = new SolidColorBrush(th.TextPrimary),
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -1840,8 +1846,8 @@ namespace VesperWindows
             {
                 Text = verLabel,
                 FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 10.5,
-                Foreground = new SolidColorBrush(th.TextSecondary),
+                FontSize = 10,
+                Foreground = new SolidColorBrush(th.TextTertiary),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(5, 0, 0, 1)
             };
@@ -1944,20 +1950,29 @@ namespace VesperWindows
                 _contentStack.Children.Add(MakeCard(biStack, th));
             }
 
-            // 4. Four Scene Presets Row
+            // 4. Unified Scene Strip (Outer 12 / Inner 8 Nested Radius + Restrained Accent Icon)
             Grid presetGrid = new Grid();
-            presetGrid.Margin = new Thickness(0, 0, 0, 10);
             for (int i = 0; i < VesperController.Presets.Length; i++)
             {
                 presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 ScenePreset p = VesperController.Presets[i];
                 bool active = _ctrl.ActivePresetId == p.Id;
                 Button btn = MakeSceneChip(p.Glyph, Loc.Get(p.NameKey), active, th, delegate { _ctrl.ApplyPreset(p); });
-                btn.Margin = new Thickness(i == 0 ? 0 : 3, 0, i == VesperController.Presets.Length - 1 ? 0 : 3, 0);
+                btn.Margin = new Thickness(i == 0 ? 0 : 2, 0, i == VesperController.Presets.Length - 1 ? 0 : 2, 0);
                 Grid.SetColumn(btn, i);
                 presetGrid.Children.Add(btn);
             }
-            _contentStack.Children.Add(presetGrid);
+            Border presetStrip = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(4),
+                Margin = new Thickness(0, 0, 0, 10),
+                Background = new SolidColorBrush(th.CardBg),
+                BorderBrush = new SolidColorBrush(th.CardBorder),
+                BorderThickness = new Thickness(0.8),
+                Child = presetGrid
+            };
+            _contentStack.Children.Add(presetStrip);
 
             // 5. Quick Toggle Pills (Sync / Sunset / Awake)
             Grid toggleGrid = new Grid();
@@ -1984,7 +1999,7 @@ namespace VesperWindows
             toggleGrid.Children.Add(awakeBtn);
             _contentStack.Children.Add(toggleGrid);
 
-            // 6. Collapsible Advanced Drawer Toggle
+            // 6. Quiet Disclosure Toggle & Advanced Drawer
             bool hasDdc = false;
             foreach (ExternalMonitor m in _ctrl.ExternalMonitors) { if (m.IsDdc) hasDdc = true; }
             string drawerLabel = _showMore ? Loc.Get("more.hide") : (hasDdc ? Loc.Get("more.show") : Loc.Get("more.show.simple"));
@@ -2054,19 +2069,31 @@ namespace VesperWindows
                         FontFamily = new FontFamily("Segoe UI"),
                         FontSize = 11,
                         Foreground = new SolidColorBrush(th.TextSecondary),
-                        VerticalAlignment = VerticalAlignment.Center
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 10, 0)
                     };
-                    StackPanel inBtns = new StackPanel { Orientation = Orientation.Horizontal };
-                    DockPanel.SetDock(inBtns, Dock.Right);
-                    foreach (InputSourceItem src in target.Inputs)
-                    {
-                        InputSourceItem sItem = src;
-                        Button ib = MakePillButton(sItem.Label, target.ActiveInput == sItem.Code, th, delegate { _ctrl.SetInputSource(target.Key, sItem); });
-                        ib.Margin = new Thickness(4, 0, 0, 0);
-                        inBtns.Children.Add(ib);
-                    }
-                    inputRow.Children.Add(inBtns);
+                    DockPanel.SetDock(inLbl, Dock.Left);
                     inputRow.Children.Add(inLbl);
+
+                    Grid segGrid = new Grid();
+                    for (int i = 0; i < target.Inputs.Count; i++)
+                    {
+                        segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        InputSourceItem sItem = target.Inputs[i];
+                        Button ib = MakeSegmentButton(sItem.Label, target.ActiveInput == sItem.Code, th, delegate { _ctrl.SetInputSource(target.Key, sItem); });
+                        Grid.SetColumn(ib, i);
+                        segGrid.Children.Add(ib);
+                    }
+                    Border segTrack = new Border
+                    {
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(2),
+                        Background = new SolidColorBrush(th.TrackBg),
+                        BorderBrush = new SolidColorBrush(th.CardBorder),
+                        BorderThickness = new Thickness(0.6),
+                        Child = segGrid
+                    };
+                    inputRow.Children.Add(segTrack);
                     advStack.Children.Add(inputRow);
                 }
 
@@ -2077,27 +2104,26 @@ namespace VesperWindows
                     Foreground = new SolidColorBrush(th.TextPrimary),
                     FontFamily = new FontFamily("Segoe UI"),
                     FontSize = 11.5,
-                    Margin = new Thickness(2, 2, 0, 0)
+                    Margin = new Thickness(2, 2, 0, 6)
                 };
                 loginCb.Checked += delegate { _ctrl.SetLaunchAtLogin(true); };
                 loginCb.Unchecked += delegate { _ctrl.SetLaunchAtLogin(false); };
                 advStack.Children.Add(loginCb);
 
+                TextBlock hint = new TextBlock
+                {
+                    Text = _ctrl.CanBlackoutBuiltIn ? Loc.Get("hint.gestures") : Loc.Get("hint.gestures.single"),
+                    FontFamily = new FontFamily("Segoe UI"),
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(th.TextTertiary),
+                    Margin = new Thickness(2, 2, 0, 0)
+                };
+                advStack.Children.Add(hint);
+
                 Border advCard = MakeCard(advStack, th);
-                advCard.Margin = new Thickness(0, 8, 0, 8);
+                advCard.Margin = new Thickness(0, 8, 0, 0);
                 _contentStack.Children.Add(advCard);
             }
-
-            // 7. Subtle Gesture Hint
-            TextBlock hint = new TextBlock
-            {
-                Text = _ctrl.CanBlackoutBuiltIn ? Loc.Get("hint.gestures") : Loc.Get("hint.gestures.single"),
-                FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 10,
-                Foreground = new SolidColorBrush(th.TextTertiary),
-                Margin = new Thickness(2, 6, 0, 0)
-            };
-            _contentStack.Children.Add(hint);
         }
 
         private static Border MakeCard(UIElement child, SystemTheme th)
@@ -2135,14 +2161,14 @@ namespace VesperWindows
             {
                 Width = 24,
                 Height = 24,
-                CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(th.PillBg)
+                CornerRadius = new CornerRadius(6),
+                Background = Brushes.Transparent
             };
             b.Child = new TextBlock
             {
                 Text = glyph,
                 FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                FontSize = 11,
+                FontSize = 11.5,
                 Foreground = new SolidColorBrush(th.TextSecondary),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -2152,20 +2178,43 @@ namespace VesperWindows
             return btn;
         }
 
+        private static Button MakeSegmentButton(string text, bool active, SystemTheme th, Action onClick)
+        {
+            Border b = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(4, 4, 4, 4),
+                Background = new SolidColorBrush(active ? th.SegmentThumb : Colors.Transparent),
+                BorderBrush = new SolidColorBrush(active ? th.CardBorder : Colors.Transparent),
+                BorderThickness = new Thickness(0.6)
+            };
+            b.Child = new TextBlock
+            {
+                Text = text,
+                FontFamily = new FontFamily(active ? "Segoe UI Semibold" : "Segoe UI"),
+                FontSize = 10.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Foreground = new SolidColorBrush(active ? th.TextPrimary : th.TextSecondary)
+            };
+            return MakeFlatButton(b, onClick);
+        }
+
         private static Button MakePillButton(string text, bool active, SystemTheme th, Action onClick)
         {
             Border b = new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(9, 3, 9, 3),
-                Background = new SolidColorBrush(active ? th.Accent : th.PillBg)
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 3.5, 8, 3.5),
+                Background = new SolidColorBrush(active ? Color.FromArgb(44, th.Accent.R, th.Accent.G, th.Accent.B) : th.PillBg),
+                BorderBrush = new SolidColorBrush(active ? Color.FromArgb(110, th.Accent.R, th.Accent.G, th.Accent.B) : Colors.Transparent),
+                BorderThickness = new Thickness(0.6)
             };
             b.Child = new TextBlock
             {
                 Text = text,
                 FontFamily = new FontFamily("Segoe UI Semibold"),
-                FontSize = 10.5,
-                Foreground = new SolidColorBrush(active ? Colors.White : th.TextPrimary)
+                FontSize = 10,
+                Foreground = new SolidColorBrush(active ? th.Accent : th.TextSecondary)
             };
             return MakeFlatButton(b, onClick);
         }
@@ -2174,11 +2223,11 @@ namespace VesperWindows
         {
             Border b = new Border
             {
-                CornerRadius = new CornerRadius(11),
+                CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(4, 8, 4, 8),
-                Background = new SolidColorBrush(active ? th.Accent : th.CardBg),
-                BorderBrush = new SolidColorBrush(active ? Colors.Transparent : th.CardBorder),
-                BorderThickness = new Thickness(0.8)
+                Background = new SolidColorBrush(active ? th.SegmentThumb : Colors.Transparent),
+                BorderBrush = new SolidColorBrush(active ? th.CardBorder : Colors.Transparent),
+                BorderThickness = new Thickness(0.6)
             };
             StackPanel sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
             sp.Children.Add(new TextBlock
@@ -2186,15 +2235,15 @@ namespace VesperWindows
                 Text = glyph,
                 FontFamily = new FontFamily("Segoe MDL2 Assets"),
                 FontSize = 13,
-                Foreground = new SolidColorBrush(active ? Colors.White : th.TextPrimary),
+                Foreground = new SolidColorBrush(active ? th.Accent : th.TextSecondary),
                 HorizontalAlignment = HorizontalAlignment.Center
             });
             sp.Children.Add(new TextBlock
             {
                 Text = label,
-                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontFamily = new FontFamily(active ? "Segoe UI Semibold" : "Segoe UI"),
                 FontSize = 10.5,
-                Foreground = new SolidColorBrush(active ? Colors.White : th.TextPrimary),
+                Foreground = new SolidColorBrush(active ? th.TextPrimary : th.TextSecondary),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 4, 0, 0)
             });
@@ -2206,28 +2255,37 @@ namespace VesperWindows
         {
             Border b = new Border
             {
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(6, 7, 6, 7),
-                Background = new SolidColorBrush(active ? th.Accent : th.CardBg),
-                BorderBrush = new SolidColorBrush(active ? Colors.Transparent : th.CardBorder),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(8, 7, 8, 7),
+                Background = new SolidColorBrush(active ? th.CardActiveBg : th.CardBg),
+                BorderBrush = new SolidColorBrush(th.CardBorder),
                 BorderThickness = new Thickness(0.8)
             };
-            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            sp.Children.Add(new TextBlock
+            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Border badge = new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(active ? th.Accent : th.PillBg),
+                Margin = new Thickness(0, 0, 7, 0)
+            };
+            badge.Child = new TextBlock
             {
                 Text = glyph,
                 FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                FontSize = 11,
-                Foreground = new SolidColorBrush(active ? Colors.White : th.TextPrimary),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 5, 0)
-            });
+                FontSize = 10,
+                Foreground = new SolidColorBrush(active ? Colors.White : th.TextSecondary),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            sp.Children.Add(badge);
             sp.Children.Add(new TextBlock
             {
                 Text = label,
-                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontFamily = new FontFamily(active ? "Segoe UI Semibold" : "Segoe UI"),
                 FontSize = 11,
-                Foreground = new SolidColorBrush(active ? Colors.White : th.TextPrimary),
+                Foreground = new SolidColorBrush(active ? th.TextPrimary : th.TextSecondary),
                 VerticalAlignment = VerticalAlignment.Center
             });
             b.Child = sp;
@@ -2238,9 +2296,9 @@ namespace VesperWindows
         {
             Border b = new Border
             {
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(10, 6, 10, 6),
-                Background = new SolidColorBrush(th.PillBg)
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 6, 8, 6),
+                Background = Brushes.Transparent
             };
             DockPanel dp = new DockPanel();
             TextBlock chev = new TextBlock

@@ -36,8 +36,8 @@
 "dimmer.off" = "暗膜 关";
 "input.label" = "输入源";
 "launch.at.login" = "开机自动启动 Vesper";
-"hint.gestures" = "悬停图标滚轮调亮 · 右键熄副屏 · ⌃⌥↑/↓";
-"hint.gestures.single" = "悬停图标滚轮调亮 · ⌃⌥↑/↓";
+"hint.gestures" = "滚轮调亮 · 右键熄副屏";
+"hint.gestures.single" = "悬停图标滚轮调亮";
 
 /* HUD Notifications */
 "hud.sync.title" = "多屏同步";
