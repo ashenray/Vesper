@@ -36,6 +36,13 @@
 "dimmer.off" = "Dim Off";
 "input.label" = "Input";
 "launch.at.login" = "Launch Vesper at Login";
+"update.label" = "Updates";
+"update.check" = "Check";
+"update.checking" = "Checking…";
+"update.uptodate" = "Up to date";
+"update.failed" = "Unable to check";
+"update.download" = "Update %@";
+"update.available.help" = "New version %@ available — Click to download on GitHub";
 "hint.gestures" = "Scroll icon · Right-click blackout";
 "hint.gestures.single" = "Scroll icon to adjust brightness";
 

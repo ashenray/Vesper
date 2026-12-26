@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Management;
+using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -23,7 +25,7 @@ using WinForms = System.Windows.Forms;
 [assembly: AssemblyTitle("Vesper")]
 [assembly: AssemblyDescription("Native Display Controller for Windows")]
 [assembly: AssemblyProduct("Vesper")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace VesperWindows
 {
@@ -64,6 +66,13 @@ namespace VesperWindows
             En["dimmer.off"] = "Dim Off";
             En["input.label"] = "Input";
             En["launch.at.login"] = "Launch Vesper at Login";
+            En["update.label"] = "Updates";
+            En["update.check"] = "Check";
+            En["update.checking"] = "Checking...";
+            En["update.uptodate"] = "Up to date";
+            En["update.failed"] = "Unable to check";
+            En["update.download"] = "Update {0}";
+            En["update.available.help"] = "New version {0} available — Click to download on GitHub";
             En["hint.gestures"] = "Tray click to toggle · Ctrl+Alt+Up/Down/B";
             En["hint.gestures.single"] = "Tray click to toggle · Ctrl+Alt+Up/Down";
             En["tray.open"] = "Open Vesper";
@@ -111,6 +120,13 @@ namespace VesperWindows
             ZhHans["dimmer.off"] = "暗膜 关";
             ZhHans["input.label"] = "输入源";
             ZhHans["launch.at.login"] = "开机自动启动 Vesper";
+            ZhHans["update.label"] = "软件更新";
+            ZhHans["update.check"] = "检查更新";
+            ZhHans["update.checking"] = "检查中...";
+            ZhHans["update.uptodate"] = "已是最新";
+            ZhHans["update.failed"] = "检查失败";
+            ZhHans["update.download"] = "升级 {0}";
+            ZhHans["update.available.help"] = "发现新版本 {0} — 点击前往 GitHub 下载";
             ZhHans["hint.gestures"] = "点击托盘图标展开 · Ctrl+Alt+↑/↓/B";
             ZhHans["hint.gestures.single"] = "点击托盘图标展开 · Ctrl+Alt+↑/↓";
             ZhHans["tray.open"] = "打开 Vesper";
@@ -158,6 +174,13 @@ namespace VesperWindows
             ZhHant["dimmer.off"] = "暗膜 關";
             ZhHant["input.label"] = "輸入源";
             ZhHant["launch.at.login"] = "開機自動啟動 Vesper";
+            ZhHant["update.label"] = "軟體更新";
+            ZhHant["update.check"] = "檢查更新";
+            ZhHant["update.checking"] = "檢查中...";
+            ZhHant["update.uptodate"] = "已是最新";
+            ZhHant["update.failed"] = "檢查失敗";
+            ZhHant["update.download"] = "升級 {0}";
+            ZhHant["update.available.help"] = "發現新版本 {0} — 點擊前往 GitHub 下載";
             ZhHant["hint.gestures"] = "點擊系統列圖示展開 · Ctrl+Alt+↑/↓/B";
             ZhHant["hint.gestures.single"] = "點擊系統列圖示展開 · Ctrl+Alt+↑/↓";
             ZhHant["tray.open"] = "開啟 Vesper";
@@ -1001,6 +1024,10 @@ namespace VesperWindows
 
         private const string RegPrefsPath = @"Software\Vesper";
         private const string RegRunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string LatestReleaseApiUrl = "https://api.github.com/repos/ashenray/Vesper/releases/latest";
+        private const string ReleasesFallbackUrl = "https://github.com/ashenray/Vesper/releases/latest";
+        private const string AllowedReleaseUrlPrefix = "https://github.com/ashenray/Vesper/releases";
+        private const long UpdateCheckIntervalSeconds = 24 * 60 * 60;
 
         public readonly List<ExternalMonitor> ExternalMonitors = new List<ExternalMonitor>();
         public bool BuiltInAvailable;
@@ -1016,6 +1043,15 @@ namespace VesperWindows
         public bool LaunchAtLogin;
         public SystemTheme Theme;
 
+        public string AvailableUpdateTag;
+        public string AvailableUpdateUrl;
+        public string UpdateStatus = "idle";
+        private bool _updateRequestInFlight;
+        private long _lastUpdateCheckUnix;
+        private readonly DispatcherTimer _updateAutoTimer = new DispatcherTimer();
+        private readonly DispatcherTimer _updateStatusClearTimer = new DispatcherTimer();
+        private readonly Dispatcher _uiDispatcher;
+
         private readonly DimmerOverlayManager _dimmer = new DimmerOverlayManager();
         private readonly HudToastWindow _hud = new HudToastWindow();
         private readonly DispatcherTimer _sunsetTimer = new DispatcherTimer();
@@ -1028,6 +1064,7 @@ namespace VesperWindows
 
         public VesperController()
         {
+            _uiDispatcher = Dispatcher.CurrentDispatcher;
             Theme = SystemTheme.ReadCurrent();
             LoadPrefs();
             RefreshDisplays(true);
@@ -1041,6 +1078,30 @@ namespace VesperWindows
             _pollTimer.Start();
 
             if (SunsetEnabled) ApplySunset(false);
+
+            _updateStatusClearTimer.Interval = TimeSpan.FromSeconds(4.5);
+            _updateStatusClearTimer.Tick += delegate
+            {
+                _updateStatusClearTimer.Stop();
+                if (UpdateStatus == "uptodate" || UpdateStatus == "failed")
+                {
+                    UpdateStatus = "idle";
+                    Notify();
+                }
+            };
+
+            DispatcherTimer startupUpdateTimer = new DispatcherTimer();
+            startupUpdateTimer.Interval = TimeSpan.FromSeconds(5);
+            startupUpdateTimer.Tick += delegate
+            {
+                startupUpdateTimer.Stop();
+                CheckForUpdates(false);
+            };
+            startupUpdateTimer.Start();
+
+            _updateAutoTimer.Interval = TimeSpan.FromHours(24);
+            _updateAutoTimer.Tick += delegate { CheckForUpdates(false); };
+            _updateAutoTimer.Start();
         }
 
         public int TotalDisplayCount
@@ -1070,6 +1131,22 @@ namespace VesperWindows
                         if (s is int) SyncEnabled = ((int)s) != 0;
                         object su = k.GetValue("SunsetEnabled");
                         if (su is int) SunsetEnabled = ((int)su) != 0;
+                        object lastChk = k.GetValue("LastUpdateCheckUnix");
+                        if (lastChk is string)
+                        {
+                            long parsedUnix;
+                            if (long.TryParse((string)lastChk, out parsedUnix)) _lastUpdateCheckUnix = parsedUnix;
+                        }
+                        string cachedTag = k.GetValue("CachedUpdateTag") as string;
+                        string cachedUrl = k.GetValue("CachedUpdateUrl") as string;
+                        if (!string.IsNullOrEmpty(cachedTag) && IsVersionNewer(cachedTag, GetCurrentVersionString()))
+                        {
+                            AvailableUpdateTag = cachedTag;
+                            AvailableUpdateUrl = (!string.IsNullOrEmpty(cachedUrl) && cachedUrl.StartsWith(AllowedReleaseUrlPrefix, StringComparison.OrdinalIgnoreCase))
+                                ? cachedUrl
+                                : ReleasesFallbackUrl;
+                            UpdateStatus = "available";
+                        }
                     }
                 }
                 using (RegistryKey run = Registry.CurrentUser.OpenSubKey(RegRunPath))
@@ -1724,10 +1801,226 @@ namespace VesperWindows
             }
         }
 
+        public static string GetCurrentVersionString()
+        {
+            Version v = Assembly.GetExecutingAssembly().GetName().Version;
+            if (v != null) return v.Major + "." + v.Minor + "." + v.Build;
+            return "1.2.0";
+        }
+
+        private static long GetUnixNow()
+        {
+            return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        }
+
+        private static string NormalizeVersion(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = raw.Trim();
+            if (s.StartsWith("v") || s.StartsWith("V")) s = s.Substring(1);
+            int dash = s.IndexOf('-');
+            if (dash >= 0) s = s.Substring(0, dash);
+            int plus = s.IndexOf('+');
+            if (plus >= 0) s = s.Substring(0, plus);
+            return s;
+        }
+
+        private static List<int> ParseVersionParts(string version)
+        {
+            List<int> list = new List<int>();
+            string norm = NormalizeVersion(version);
+            if (string.IsNullOrEmpty(norm)) return list;
+            string[] parts = norm.Split('.');
+            foreach (string p in parts)
+            {
+                int n;
+                if (int.TryParse(p, NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                {
+                    list.Add(n);
+                }
+            }
+            return list;
+        }
+
+        public static bool IsVersionNewer(string remote, string current)
+        {
+            List<int> r = ParseVersionParts(remote);
+            List<int> c = ParseVersionParts(current);
+            if (r.Count == 0) return false;
+            int count = Math.Max(r.Count, c.Count);
+            for (int i = 0; i < count; i++)
+            {
+                int rv = i < r.Count ? r[i] : 0;
+                int cv = i < c.Count ? c[i] : 0;
+                if (rv != cv) return rv > cv;
+            }
+            return false;
+        }
+
+        private static string ExtractJsonStringField(string json, string field)
+        {
+            Match m = Regex.Match(json, "\"" + Regex.Escape(field) + "\"\\s*:\\s*\"([^\"]+)\"");
+            return m.Success ? m.Groups[1].Value.Replace("\\/", "/") : null;
+        }
+
+        private static bool ExtractJsonBoolField(string json, string field)
+        {
+            Match m = Regex.Match(json, "\"" + Regex.Escape(field) + "\"\\s*:\\s*(true|false)", RegexOptions.IgnoreCase);
+            return m.Success && string.Equals(m.Groups[1].Value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void SaveUpdateCache(long checkUnix, string tag, string url)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RegPrefsPath))
+                {
+                    if (k != null)
+                    {
+                        k.SetValue("LastUpdateCheckUnix", checkUnix.ToString(CultureInfo.InvariantCulture), RegistryValueKind.String);
+                        if (!string.IsNullOrEmpty(tag))
+                        {
+                            k.SetValue("CachedUpdateTag", tag, RegistryValueKind.String);
+                            k.SetValue("CachedUpdateUrl", url ?? ReleasesFallbackUrl, RegistryValueKind.String);
+                        }
+                        else
+                        {
+                            k.DeleteValue("CachedUpdateTag", false);
+                            k.DeleteValue("CachedUpdateUrl", false);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void CheckForUpdates(bool manual)
+        {
+            if (_updateRequestInFlight) return;
+            long now = GetUnixNow();
+            if (!manual && _lastUpdateCheckUnix > 0 && (now - _lastUpdateCheckUnix) < UpdateCheckIntervalSeconds)
+            {
+                return;
+            }
+
+            _updateStatusClearTimer.Stop();
+            _updateRequestInFlight = true;
+            if (manual)
+            {
+                UpdateStatus = "checking";
+                Notify();
+            }
+
+            string currentVer = GetCurrentVersionString();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string foundTag = null;
+                string foundUrl = null;
+                bool ok = false;
+                bool hasNewer = false;
+
+                try
+                {
+                    // Ensure TLS 1.2 on .NET Framework 4.x
+                    ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(LatestReleaseApiUrl);
+                    req.Method = "GET";
+                    req.Accept = "application/vnd.github+json";
+                    req.UserAgent = "Vesper/" + currentVer;
+                    req.Timeout = 12000;
+                    req.ReadWriteTimeout = 12000;
+
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        if (resp.StatusCode == HttpStatusCode.OK)
+                        {
+                            using (Stream stream = resp.GetResponseStream())
+                            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                            {
+                                string body = reader.ReadToEnd();
+                                string tag = ExtractJsonStringField(body, "tag_name");
+                                string htmlUrl = ExtractJsonStringField(body, "html_url");
+                                bool isDraft = ExtractJsonBoolField(body, "draft");
+                                bool isPre = ExtractJsonBoolField(body, "prerelease");
+
+                                if (!string.IsNullOrEmpty(tag))
+                                {
+                                    ok = true;
+                                    if (!isDraft && !isPre && IsVersionNewer(tag, currentVer))
+                                    {
+                                        hasNewer = true;
+                                        foundTag = tag.Trim();
+                                        foundUrl = (!string.IsNullOrEmpty(htmlUrl) && htmlUrl.StartsWith(AllowedReleaseUrlPrefix, StringComparison.OrdinalIgnoreCase))
+                                            ? htmlUrl
+                                            : ReleasesFallbackUrl;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                _uiDispatcher.BeginInvoke(new Action(delegate
+                {
+                    _updateRequestInFlight = false;
+                    if (!ok)
+                    {
+                        if (manual)
+                        {
+                            UpdateStatus = "failed";
+                            _updateStatusClearTimer.Start();
+                            Notify();
+                        }
+                        return;
+                    }
+
+                    _lastUpdateCheckUnix = GetUnixNow();
+                    if (hasNewer)
+                    {
+                        AvailableUpdateTag = foundTag;
+                        AvailableUpdateUrl = foundUrl;
+                        UpdateStatus = "available";
+                        SaveUpdateCache(_lastUpdateCheckUnix, foundTag, foundUrl);
+                    }
+                    else
+                    {
+                        AvailableUpdateTag = null;
+                        AvailableUpdateUrl = null;
+                        SaveUpdateCache(_lastUpdateCheckUnix, null, null);
+                        if (manual)
+                        {
+                            UpdateStatus = "uptodate";
+                            _updateStatusClearTimer.Start();
+                        }
+                        else
+                        {
+                            UpdateStatus = "idle";
+                        }
+                    }
+                    Notify();
+                }));
+            });
+        }
+
+        public void OpenUpdateUrl()
+        {
+            string url = !string.IsNullOrEmpty(AvailableUpdateUrl) && AvailableUpdateUrl.StartsWith(AllowedReleaseUrlPrefix, StringComparison.OrdinalIgnoreCase)
+                ? AvailableUpdateUrl
+                : ReleasesFallbackUrl;
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch { }
+        }
+
         public void Cleanup()
         {
             _sunsetTimer.Stop();
             _pollTimer.Stop();
+            _updateAutoTimer.Stop();
+            _updateStatusClearTimer.Stop();
             _dimmer.ClearAll();
             _hud.Close();
             if (KeepAwake) NativeWin32.SetThreadExecutionState(NativeWin32.ES_CONTINUOUS);
@@ -1833,7 +2126,7 @@ namespace VesperWindows
                 Margin = new Thickness(0, 0, 6, 0)
             };
             Version ver = Assembly.GetExecutingAssembly().GetName().Version;
-            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.1.0";
+            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.2.0";
             TextBlock titleTb = new TextBlock
             {
                 Text = "Vesper",
@@ -1854,6 +2147,14 @@ namespace VesperWindows
             brand.Children.Add(moonIcon);
             brand.Children.Add(titleTb);
             brand.Children.Add(verTb);
+            if (!string.IsNullOrEmpty(_ctrl.AvailableUpdateTag))
+            {
+                Button updBadge = MakePillButton("\u2191 " + _ctrl.AvailableUpdateTag, true, th, delegate { _ctrl.OpenUpdateUrl(); });
+                updBadge.Margin = new Thickness(6, 0, 0, 0);
+                updBadge.VerticalAlignment = VerticalAlignment.Center;
+                updBadge.ToolTip = Loc.Format("update.available.help", _ctrl.AvailableUpdateTag);
+                brand.Children.Add(updBadge);
+            }
             header.Children.Add(brand);
             _contentStack.Children.Add(header);
 
@@ -2109,6 +2410,52 @@ namespace VesperWindows
                 loginCb.Checked += delegate { _ctrl.SetLaunchAtLogin(true); };
                 loginCb.Unchecked += delegate { _ctrl.SetLaunchAtLogin(false); };
                 advStack.Children.Add(loginCb);
+
+                // Quiet GitHub Releases Update Row
+                DockPanel updRow = new DockPanel { Margin = new Thickness(2, 2, 0, 6) };
+                if (!string.IsNullOrEmpty(_ctrl.AvailableUpdateTag))
+                {
+                    Button dlBtn = MakePillButton("\u2191 " + Loc.Format("update.download", _ctrl.AvailableUpdateTag), true, th, delegate { _ctrl.OpenUpdateUrl(); });
+                    dlBtn.ToolTip = Loc.Format("update.available.help", _ctrl.AvailableUpdateTag);
+                    DockPanel.SetDock(dlBtn, Dock.Right);
+                    updRow.Children.Add(dlBtn);
+                }
+                else
+                {
+                    Button chkBtn = MakePillButton(Loc.Get("update.check"), false, th, delegate { _ctrl.CheckForUpdates(true); });
+                    chkBtn.IsEnabled = (_ctrl.UpdateStatus != "checking");
+                    if (!chkBtn.IsEnabled) chkBtn.Opacity = 0.55;
+                    DockPanel.SetDock(chkBtn, Dock.Right);
+                    updRow.Children.Add(chkBtn);
+                }
+                StackPanel updLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                updLeft.Children.Add(new TextBlock
+                {
+                    Text = Loc.Get("update.label"),
+                    FontFamily = new FontFamily("Segoe UI"),
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(th.TextPrimary),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                if (_ctrl.UpdateStatus == "checking" || _ctrl.UpdateStatus == "uptodate" || _ctrl.UpdateStatus == "failed")
+                {
+                    string stKey = _ctrl.UpdateStatus == "checking" ? "update.checking"
+                        : (_ctrl.UpdateStatus == "uptodate" ? "update.uptodate" : "update.failed");
+                    Color stColor = _ctrl.UpdateStatus == "uptodate"
+                        ? (th.IsDark ? Color.FromRgb(71, 209, 122) : Color.FromRgb(41, 173, 92))
+                        : th.TextSecondary;
+                    updLeft.Children.Add(new TextBlock
+                    {
+                        Text = Loc.Get(stKey),
+                        FontFamily = new FontFamily("Segoe UI"),
+                        FontSize = 10,
+                        Foreground = new SolidColorBrush(stColor),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(6, 1, 0, 0)
+                    });
+                }
+                updRow.Children.Add(updLeft);
+                advStack.Children.Add(updRow);
 
                 TextBlock hint = new TextBlock
                 {

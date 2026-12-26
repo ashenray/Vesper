@@ -402,20 +402,29 @@ private struct ResolutionMenuButton: View {
 // MARK: - Compact Universal Popover View (Calm Optical Control Center Aesthetic)
 struct VesperPopoverView: View {
     @ObservedObject var controller: DisplayController
+    @ObservedObject var updater: UpdateChecker
     @State private var showMore: Bool
     @State private var hoveredPresetID: String? = nil
     @State private var isDrawerHovered: Bool = false
+    @State private var isUpdateBadgeHovered: Bool = false
+    @State private var isCheckButtonHovered: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     var onLayoutChange: (() -> Void)?
 
-    init(controller: DisplayController, initialShowMore: Bool = false, onLayoutChange: (() -> Void)? = nil) {
+    init(
+        controller: DisplayController,
+        updater: UpdateChecker = UpdateChecker(),
+        initialShowMore: Bool = false,
+        onLayoutChange: (() -> Void)? = nil
+    ) {
         self.controller = controller
+        self.updater = updater
         self._showMore = State(initialValue: initialShowMore)
         self.onLayoutChange = onLayoutChange
     }
 
     private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0"
     }
 
     private var drawerCollapsedLabel: String {
@@ -440,6 +449,36 @@ struct VesperPopoverView: View {
                         .font(.system(size: 10, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.tertiary)
+                }
+                if let update = updater.availableUpdate {
+                    Button(action: { updater.openReleasePage() }) {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text(update.tag)
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                        }
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule()
+                                .fill(Color.accentColor.opacity(
+                                    colorScheme == .dark
+                                        ? (isUpdateBadgeHovered ? 0.30 : 0.20)
+                                        : (isUpdateBadgeHovered ? 0.20 : 0.13)
+                                ))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 0.6)
+                        )
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .onHover { isUpdateBadgeHovered = $0 }
+                    .help(L("update.available.help", update.tag))
                 }
                 Spacer()
                 HStack(spacing: 2) {
@@ -754,6 +793,75 @@ struct VesperPopoverView: View {
                             .controlSize(.mini)
                         }
 
+                        // Quiet GitHub Releases Update Row
+                        HStack(spacing: 6) {
+                            Text(L("update.label"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.primary.opacity(0.9))
+                            if case .checking = updater.status {
+                                Text(L("update.checking"))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            } else if case .upToDate = updater.status {
+                                Text(L("update.uptodate"))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(surf.statusGreen)
+                            } else if case .failed = updater.status {
+                                Text(L("update.failed"))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if let update = updater.availableUpdate {
+                                Button(action: { updater.openReleasePage() }) {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "arrow.up")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                        Text(L("update.download", update.tag))
+                                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                            .monospacedDigit()
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 0.6)
+                                    )
+                                    .foregroundStyle(Color.accentColor)
+                                }
+                                .buttonStyle(.plain)
+                                .fixedSize()
+                                .help(L("update.available.help", update.tag))
+                            } else {
+                                Button(action: { updater.checkForUpdates(manual: true) }) {
+                                    Text(L("update.check"))
+                                        .font(.system(size: 10, weight: .medium))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(
+                                                    Color.primary.opacity(
+                                                        colorScheme == .dark
+                                                            ? (isCheckButtonHovered ? 0.13 : 0.08)
+                                                            : (isCheckButtonHovered ? 0.10 : 0.06)
+                                                    )
+                                                )
+                                        )
+                                        .foregroundStyle(isCheckButtonHovered ? Color.primary : Color.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .fixedSize()
+                                .disabled(updater.status == .checking)
+                                .opacity(updater.status == .checking ? 0.55 : 1.0)
+                                .onHover { isCheckButtonHovered = $0 }
+                            }
+                        }
+
                         // Clean Keyboard Keycaps Legend tucked neatly inside drawer
                         HStack(spacing: 6) {
                             KeyCap(text: "⌃⌥↑↓")
@@ -825,6 +933,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popover: NSPopover!
     private var hostingController: NSHostingController<VesperPopoverView>!
     private var controller: DisplayController!
+    private let updater = UpdateChecker()
     private let hotKeys = HotKeyManager()
     private var popoverLastClosedAt: Date = .distantPast
 
@@ -834,6 +943,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         controller.onStatusIconNeedUpdate = { [weak self] in
             self?.updateStatusIcon()
         }
+        updater.scheduleAutoCheck()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateStatusIcon()
@@ -848,7 +958,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         hostingController = NSHostingController(
-            rootView: VesperPopoverView(controller: controller) { [weak self] in
+            rootView: VesperPopoverView(controller: controller, updater: updater) { [weak self] in
                 self?.resizePopover()
             }
         )

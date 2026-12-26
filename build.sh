@@ -18,6 +18,7 @@ SOURCES=(
   "$PROJ/Sources/DisplayController.swift"
   "$PROJ/Sources/HUDWindow.swift"
   "$PROJ/Sources/HotKeyManager.swift"
+  "$PROJ/Sources/UpdateChecker.swift"
   "$PROJ/Sources/VesperApp.swift"
 )
 

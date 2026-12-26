@@ -36,6 +36,13 @@
 "dimmer.off" = "暗膜 關";
 "input.label" = "輸入源";
 "launch.at.login" = "登入時自動啟動 Vesper";
+"update.label" = "軟體更新";
+"update.check" = "檢查更新";
+"update.checking" = "檢查中…";
+"update.uptodate" = "已是最新";
+"update.failed" = "檢查失敗";
+"update.download" = "升級 %@";
+"update.available.help" = "發現新版本 %@ — 點擊前往 GitHub 下載";
 "hint.gestures" = "滾輪調亮 · 右鍵關副螢幕";
 "hint.gestures.single" = "懸停圖示滾輪調亮";
 
