@@ -498,11 +498,15 @@ final class DisplayController: ObservableObject {
     private var savedBuiltInBrightness: Float = 0.70
     private var lastObservedBuiltIn: Float = -1
     private var isRampingBuiltIn: Bool = false
+    private var screensAsleep: Bool = false
     private var brightnessWriteGen: [CGDirectDisplayID: Int] = [:]
     private var contrastWriteGen: [CGDirectDisplayID: Int] = [:]
     private var inputWriteGen: [CGDirectDisplayID: Int] = [:]
     private var probedDisplaySignatures: Set<String> = []
     private var pendingSunsetApply: Bool = false
+    private var pendingWakeReconcile: Bool = false
+    private var wakeRetryCount: Int = 0
+    private var wakeWorkItems: [DispatchWorkItem] = []
     private var brightnessDebounce: [CGDirectDisplayID: DispatchWorkItem] = [:]
     private var contrastDebounce: [CGDirectDisplayID: DispatchWorkItem] = [:]
     private var pollTimer: Timer?
@@ -513,6 +517,7 @@ final class DisplayController: ObservableObject {
     init() {
         launchAtLogin = FileManager.default.fileExists(atPath: launchAgentPath)
         pendingSunsetApply = sunsetAutoDim
+        pendingWakeReconcile = syncToMac
         builtInName = Self.detectBuiltInDisplayName()
         refreshHardware(forceCapabilityProbe: true)
         startTimers()
@@ -520,6 +525,18 @@ final class DisplayController: ObservableObject {
             self,
             selector: #selector(handleScreenChange),
             name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleScreensSleep),
+            name: NSWorkspace.screensDidSleepNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleWake),
+            name: NSWorkspace.screensDidWakeNotification,
             object: nil
         )
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -534,6 +551,8 @@ final class DisplayController: ObservableObject {
         pollTimer?.invalidate()
         sunsetTimer?.invalidate()
         builtInRampTimer?.invalidate()
+        for item in wakeWorkItems { item.cancel() }
+        wakeWorkItems.removeAll()
         for (_, item) in brightnessDebounce { item.cancel() }
         for (_, item) in contrastDebounce { item.cancel() }
         dimmer.clearAll()
@@ -577,18 +596,40 @@ final class DisplayController: ObservableObject {
         return L("display.builtin.default")
     }
 
+    @objc private func handleScreensSleep() {
+        screensAsleep = true
+        for item in wakeWorkItems { item.cancel() }
+        wakeWorkItems.removeAll()
+    }
+
     @objc private func handleScreenChange() {
+        guard !screensAsleep else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            self?.probedDisplaySignatures.removeAll()
-            self?.refreshHardware(forceCapabilityProbe: true)
+            guard let self, !self.screensAsleep else { return }
+            self.probedDisplaySignatures.removeAll()
+            if self.sunsetAutoDim { self.pendingSunsetApply = true }
+            if self.syncToMac { self.pendingWakeReconcile = true }
+            self.refreshHardware(forceCapabilityProbe: true)
         }
     }
 
     @objc private func handleWake() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self else { return }
-            if self.sunsetAutoDim { self.pendingSunsetApply = true }
-            self.refreshHardware(forceCapabilityProbe: false)
+        screensAsleep = false
+        wakeRetryCount = 0
+        for item in wakeWorkItems { item.cancel() }
+        wakeWorkItems.removeAll()
+
+        // External USB-C/DP monitors often take 3-5 seconds after display wake before their
+        // DDC/CI microcontroller responds. Schedule staggered refreshes & wake reconciliation.
+        for delay in [1.8, 4.5] {
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, !self.screensAsleep else { return }
+                if self.sunsetAutoDim { self.pendingSunsetApply = true }
+                if self.syncToMac { self.pendingWakeReconcile = true }
+                self.refreshHardware(forceCapabilityProbe: false)
+            }
+            wakeWorkItems.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
         }
     }
 
@@ -683,7 +724,15 @@ final class DisplayController: ObservableObject {
         guard !ddcCandidates.isEmpty else {
             if pendingSunsetApply && sunsetAutoDim {
                 pendingSunsetApply = false
+                pendingWakeReconcile = false
                 applySunsetBrightness(showHUD: false)
+            } else if pendingWakeReconcile && syncToMac {
+                pendingWakeReconcile = false
+                if builtInAvailable && !isBuiltInBlackout {
+                    for disp in externalDisplays where abs(disp.brightness - builtInBrightness) >= 2.0 {
+                        setExternalBrightness(builtInBrightness, for: disp.id, showHUD: false, propagate: false)
+                    }
+                }
             }
             return
         }
@@ -781,9 +830,35 @@ final class DisplayController: ObservableObject {
 
             group.notify(queue: .main) {
                 self.applyExtraDimOverlays()
+
+                // If any external display fell back to software during early wake (DDC still booting), retry cleanly
+                let anyUnready = self.externalDisplays.contains { $0.backend == .softwareFallback }
+                if anyUnready && (self.pendingSunsetApply || self.pendingWakeReconcile) && self.wakeRetryCount < 3 && !self.screensAsleep {
+                    self.wakeRetryCount += 1
+                    let retry = DispatchWorkItem { [weak self] in
+                        guard let self, !self.screensAsleep else { return }
+                        self.refreshHardware(forceCapabilityProbe: false)
+                    }
+                    self.wakeWorkItems.append(retry)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: retry)
+                    return
+                }
+
                 if self.pendingSunsetApply && self.sunsetAutoDim {
                     self.pendingSunsetApply = false
+                    self.pendingWakeReconcile = false
                     self.applySunsetBrightness(showHUD: false)
+                } else if self.pendingWakeReconcile && self.syncToMac {
+                    self.pendingWakeReconcile = false
+                    if self.builtInAvailable && !self.isBuiltInBlackout {
+                        for disp in self.externalDisplays where abs(disp.brightness - self.builtInBrightness) >= 2.0 {
+                            self.setExternalBrightness(self.builtInBrightness, for: disp.id, showHUD: false, propagate: false)
+                        }
+                    } else if self.externalDisplays.count >= 2, let first = self.externalDisplays.first {
+                        for disp in self.externalDisplays.dropFirst() where abs(disp.brightness - first.brightness) >= 2.0 {
+                            self.setExternalBrightness(first.brightness, for: disp.id, showHUD: false, propagate: false)
+                        }
+                    }
                 }
             }
         }
@@ -1003,7 +1078,14 @@ final class DisplayController: ObservableObject {
         guard canBlackoutBuiltIn else { return }
         haptic()
         if isBuiltInBlackout {
-            let target = max(0.25, savedBuiltInBrightness)
+            let target: Float
+            if sunsetAutoDim {
+                target = max(0.06, Float(currentSunsetTarget() / 100.0))
+            } else if syncToMac, let ext = externalDisplays.first {
+                target = max(0.06, Float(ext.brightness / 100.0))
+            } else {
+                target = max(0.25, savedBuiltInBrightness)
+            }
             isBuiltInBlackout = false
             animateBuiltIn(to: target)
             if showHUD {
@@ -1116,7 +1198,7 @@ final class DisplayController: ObservableObject {
     // MARK: - Sync & Sunset Timers
     private func startTimers() {
         let pTimer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard let self, self.builtInAvailable, !self.isRampingBuiltIn,
+            guard let self, !self.screensAsleep, self.builtInAvailable, !self.isRampingBuiltIn,
                   let bid = self.nativeBrightness.builtInDisplayID,
                   let cur = self.nativeBrightness.getBrightness(bid) else { return }
             if abs(cur - self.lastObservedBuiltIn) > 0.008 {
@@ -1141,7 +1223,7 @@ final class DisplayController: ObservableObject {
         pollTimer = pTimer
 
         let sTimer = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
-            guard let self, self.sunsetAutoDim else { return }
+            guard let self, !self.screensAsleep, self.sunsetAutoDim else { return }
             self.applySunsetBrightness(showHUD: false)
         }
         sTimer.tolerance = 30.0
@@ -1149,23 +1231,30 @@ final class DisplayController: ObservableObject {
         sunsetTimer = sTimer
     }
 
-    private func applySunsetBrightness(showHUD: Bool = false) {
+    private func currentSunsetTarget() -> Double {
         let cal = Calendar.current
         let now = Date()
         let hour = cal.component(.hour, from: now)
         let minute = cal.component(.minute, from: now)
         let h = Double(hour) + Double(minute) / 60.0
 
-        let target: Double
         if h >= 8.0 && h < 16.5 {
-            target = 75
+            return 75
         } else if h >= 16.5 && h < 20.5 {
-            target = (75 - ((h - 16.5) / 4.0) * 43).rounded()
+            return (75 - ((h - 16.5) / 4.0) * 43).rounded()
         } else if h >= 20.5 || h < 6.5 {
-            target = 32
+            return 32
         } else {
-            target = (32 + ((h - 6.5) / 1.5) * 43).rounded()
+            return (32 + ((h - 6.5) / 1.5) * 43).rounded()
         }
+    }
+
+    private func applySunsetBrightness(showHUD: Bool = false) {
+        let cal = Calendar.current
+        let now = Date()
+        let hour = cal.component(.hour, from: now)
+        let minute = cal.component(.minute, from: now)
+        let target = currentSunsetTarget()
 
         for disp in externalDisplays {
             setExternalBrightness(target, for: disp.id, showHUD: false, propagate: false)
