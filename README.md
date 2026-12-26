@@ -11,10 +11,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shen127/Vesper/releases/latest"><img src="https://img.shields.io/github/v/release/Shen127/Vesper?style=flat-square" alt="Latest Release" /></a>
+  <a href="https://github.com/ashenray/Vesper/releases/latest"><img src="https://img.shields.io/github/v/release/ashenray/Vesper?style=flat-square" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/macOS-12%2B%20(Universal)-000000?style=flat-square&logo=apple" alt="macOS 12+ Universal" />
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10/11" />
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Shen127/Vesper?style=flat-square" alt="MIT License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ashenray/Vesper?style=flat-square" alt="MIT License" /></a>
 </p>
 
 ---
@@ -45,7 +45,7 @@
 
 ## Download & Install / 下载安装
 
-Download the latest binaries from [**GitHub Releases**](https://github.com/Shen127/Vesper/releases/latest):
+Download the latest binaries from [**GitHub Releases**](https://github.com/ashenray/Vesper/releases/latest):
 
 ### macOS (`Vesper-macOS-Universal.dmg`)
 - Supports **Apple Silicon (M1/M2/M3/M4)** and **Intel Macs** running **macOS 12 Monterey or later**.
@@ -93,4 +93,4 @@ Build-Vesper.bat
 
 ## License
 
-[MIT](LICENSE) © 2026 [Shen127](https://github.com/Shen127)
+[MIT](LICENSE) © 2026 [ashenray](https://github.com/ashenray)
