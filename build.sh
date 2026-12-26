@@ -1,5 +1,6 @@
 #!/bin/zsh
 set -euo pipefail
+setopt NULL_GLOB
 
 PROJ="$(cd "$(dirname "$0")" && pwd)"
 APP="$PROJ/Vesper.app"
