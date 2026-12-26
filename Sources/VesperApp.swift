@@ -120,6 +120,10 @@ struct VesperPopoverView: View {
         return hasDDC ? L("more.show") : L("more.show.simple")
     }
 
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             // Top Bar
@@ -127,8 +131,14 @@ struct VesperPopoverView: View {
                 Image(systemName: "moon.stars.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                Text("Vesper")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text("Vesper")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    Text("v\(appVersion)")
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button(action: { controller.refreshHardware(forceCapabilityProbe: true) }) {
                     Image(systemName: "arrow.clockwise")
