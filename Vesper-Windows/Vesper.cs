@@ -1826,6 +1826,8 @@ namespace VesperWindows
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
             };
+            Version ver = Assembly.GetExecutingAssembly().GetName().Version;
+            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.0.1";
             TextBlock titleTb = new TextBlock
             {
                 Text = "Vesper",
@@ -1834,8 +1836,18 @@ namespace VesperWindows
                 Foreground = new SolidColorBrush(th.TextPrimary),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            TextBlock verTb = new TextBlock
+            {
+                Text = verLabel,
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 10.5,
+                Foreground = new SolidColorBrush(th.TextSecondary),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(5, 0, 0, 1)
+            };
             brand.Children.Add(moonIcon);
             brand.Children.Add(titleTb);
+            brand.Children.Add(verTb);
             header.Children.Add(brand);
             _contentStack.Children.Add(header);
 
