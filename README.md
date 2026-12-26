@@ -50,10 +50,12 @@ Download the latest binaries from [**GitHub Releases**](https://github.com/Shen1
 ### macOS (`Vesper-macOS-Universal.dmg`)
 - Supports **Apple Silicon (M1/M2/M3/M4)** and **Intel Macs** running **macOS 12 Monterey or later**.
 - Open the `.dmg` and drag **Vesper.app** into **Applications**.
-- **First launch (unsigned open-source build)**: Right-click `Vesper.app` → **Open**, or run:
-  ```zsh
-  xattr -cr /Applications/Vesper.app
-  ```
+- **First launch (unsigned open-source build — macOS 15+ Gatekeeper)**:
+  - **GUI**: Click **Done** on the Gatekeeper dialog → open **System Settings → Privacy & Security** → scroll to the bottom and click **Open Anyway** (**系统设置 → 隐私与安全性 → 仍要打开**).
+  - **Terminal** (fastest):
+    ```zsh
+    xattr -cr /Applications/Vesper.app
+    ```
 
 ### Windows 10 / 11 (`Vesper-Windows-x64.exe`)
 - Download and run `Vesper-Windows-x64.exe` directly — no installer or runtime needed.
