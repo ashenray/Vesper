@@ -23,7 +23,7 @@ using WinForms = System.Windows.Forms;
 [assembly: AssemblyTitle("Vesper")]
 [assembly: AssemblyDescription("Native Display Controller for Windows")]
 [assembly: AssemblyProduct("Vesper")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 namespace VesperWindows
 {
@@ -1472,7 +1472,19 @@ namespace VesperWindows
             if (!CanBlackoutBuiltIn) return;
             if (IsBuiltInBlackout)
             {
-                int target = Math.Max(25, SavedBuiltInBrightness);
+                int target;
+                if (SunsetEnabled)
+                {
+                    target = Math.Max(6, ComputeSunsetTarget());
+                }
+                else if (SyncEnabled && ExternalMonitors.Count > 0)
+                {
+                    target = Math.Max(6, ExternalMonitors[0].Brightness);
+                }
+                else
+                {
+                    target = Math.Max(25, SavedBuiltInBrightness);
+                }
                 IsBuiltInBlackout = false;
                 BuiltInBrightness = target;
                 _lastObservedBuiltIn = target;
@@ -1556,15 +1568,20 @@ namespace VesperWindows
             Notify();
         }
 
-        public void ApplySunset(bool showHud)
+        private int ComputeSunsetTarget()
         {
             DateTime now = DateTime.Now;
             double h = now.Hour + now.Minute / 60.0;
-            int target;
-            if (h >= 8.0 && h < 16.5) target = 75;
-            else if (h >= 16.5 && h < 20.5) target = (int)Math.Round(75.0 - ((h - 16.5) / 4.0) * 43.0);
-            else if (h >= 20.5 || h < 6.5) target = 32;
-            else target = (int)Math.Round(32.0 + ((h - 6.5) / 1.5) * 43.0);
+            if (h >= 8.0 && h < 16.5) return 75;
+            if (h >= 16.5 && h < 20.5) return (int)Math.Round(75.0 - ((h - 16.5) / 4.0) * 43.0);
+            if (h >= 20.5 || h < 6.5) return 32;
+            return (int)Math.Round(32.0 + ((h - 6.5) / 1.5) * 43.0);
+        }
+
+        public void ApplySunset(bool showHud)
+        {
+            DateTime now = DateTime.Now;
+            int target = ComputeSunsetTarget();
 
             foreach (ExternalMonitor em in ExternalMonitors)
             {
@@ -1665,6 +1682,40 @@ namespace VesperWindows
             };
             _ddcTimers[timerKey] = t;
             t.Start();
+        }
+
+        public void ReconcileAfterWake()
+        {
+            RefreshDisplays(false);
+            if (SunsetEnabled)
+            {
+                ApplySunset(false);
+            }
+            else if (SyncEnabled)
+            {
+                if (BuiltInAvailable && !IsBuiltInBlackout)
+                {
+                    foreach (ExternalMonitor em in ExternalMonitors)
+                    {
+                        if (Math.Abs(em.Brightness - BuiltInBrightness) >= 2)
+                        {
+                            SetExternalBrightness(em.Key, BuiltInBrightness, false, false);
+                        }
+                    }
+                }
+                else if (ExternalMonitors.Count >= 2)
+                {
+                    int target = ExternalMonitors[0].Brightness;
+                    for (int i = 1; i < ExternalMonitors.Count; i++)
+                    {
+                        if (Math.Abs(ExternalMonitors[i].Brightness - target) >= 2)
+                        {
+                            SetExternalBrightness(ExternalMonitors[i].Key, target, false, false);
+                        }
+                    }
+                }
+                Notify();
+            }
         }
 
         public void Cleanup()
@@ -2342,10 +2393,28 @@ namespace VesperWindows
             };
             SystemEvents.DisplaySettingsChanged += displayHandler;
 
+            PowerModeChangedEventHandler powerHandler = delegate(object s, PowerModeChangedEventArgs e)
+            {
+                if (e.Mode == PowerModes.Resume)
+                {
+                    app.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        DispatcherTimer t1 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+                        t1.Tick += delegate { t1.Stop(); ctrl.ReconcileAfterWake(); };
+                        t1.Start();
+                        DispatcherTimer t2 = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5.5) };
+                        t2.Tick += delegate { t2.Stop(); ctrl.ReconcileAfterWake(); };
+                        t2.Start();
+                    }));
+                }
+            };
+            SystemEvents.PowerModeChanged += powerHandler;
+
             app.Exit += delegate
             {
                 SystemEvents.UserPreferenceChanged -= themeHandler;
                 SystemEvents.DisplaySettingsChanged -= displayHandler;
+                SystemEvents.PowerModeChanged -= powerHandler;
                 tray.Visible = false;
                 tray.Dispose();
                 hkWin.UnregisterAll();
