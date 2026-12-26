@@ -1,0 +1,7 @@
+.DS_Store
+.build_tmp/
+Vesper.app/
+*.dmg
+*.zip
+icon_preview.png
+Vesper-Windows/Vesper.exe

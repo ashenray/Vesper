@@ -1,0 +1,57 @@
+/* Top Bar */
+"refresh.help" = "Refresh Displays";
+"quit.help" = "Quit Vesper";
+
+/* Displays & Backends */
+"display.external.default" = "External Display";
+"display.builtin.default" = "Built-in Display";
+"ddc.connected" = "DDC";
+"backend.native" = "Native";
+"backend.soft" = "Soft";
+"scale.label" = "Scale";
+
+/* Built-in Display */
+"builtin.wake" = "Wake Display";
+"builtin.blackout" = "Blackout";
+"builtin.blackout.help" = "Shortcut ⌃⌥B or right-click menu bar icon";
+"builtin.off" = "Off";
+
+/* Scene Presets */
+"preset.office" = "Work";
+"preset.reading" = "Write";
+"preset.cinema" = "Cinema";
+"preset.night" = "Night";
+
+/* Quick Toggles */
+"toggle.sync" = "Sync";
+"toggle.sunset" = "Sunset";
+"toggle.awake" = "Awake";
+
+/* Drawer & Advanced Controls */
+"more.hide" = "Hide Controls";
+"more.show" = "Contrast · Dimmer · Input · Settings";
+"more.show.simple" = "Dimmer · Settings";
+"contrast.value" = "Contrast %d%%";
+"dimmer.on" = "Dim -%d%%";
+"dimmer.off" = "Dim Off";
+"input.label" = "Input";
+"launch.at.login" = "Launch Vesper at Login";
+"hint.gestures" = "Scroll icon to dim · Right-click blackout · ⌃⌥↑/↓";
+"hint.gestures.single" = "Scroll icon to dim · ⌃⌥↑/↓";
+
+/* HUD Notifications */
+"hud.sync.title" = "Synced Displays";
+"hud.dimmer.title" = "Night Dimmer";
+"hud.dimmer.subtitle" = "Dim %d%%";
+"hud.input.title" = "Input Source";
+"hud.builtin.wake.title" = "Built-in Display On";
+"hud.builtin.off.title" = "Built-in Display Off";
+"hud.builtin.off.subtitle" = "Right-click icon or ⌃⌥B to wake";
+"hud.preset.title" = "Vesper · %@";
+"hud.preset.night.subtitle" = "0%% Backlight + %d%% Dim";
+"hud.preset.normal.subtitle" = "Brightness %d%% · Contrast %d%%";
+"hud.preset.simple.subtitle" = "Brightness %d%%";
+"hud.sunset.on.title" = "Sunset Auto-Dim On";
+"hud.sunset.on.subtitle" = "%@ · Displays → %d%%";
+"hud.sunset.off.title" = "Sunset Auto-Dim Off";
+"hud.sunset.off.subtitle" = "Manual brightness restored";

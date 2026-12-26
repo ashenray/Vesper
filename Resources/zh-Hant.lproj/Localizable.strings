@@ -1,0 +1,57 @@
+/* Top Bar */
+"refresh.help" = "重新整理顯示器狀態";
+"quit.help" = "結束 Vesper";
+
+/* Displays & Backends */
+"display.external.default" = "外接顯示器";
+"display.builtin.default" = "內建顯示器";
+"ddc.connected" = "DDC";
+"backend.native" = "原生";
+"backend.soft" = "軟體";
+"scale.label" = "縮放";
+
+/* Built-in Display */
+"builtin.wake" = "點亮副螢幕";
+"builtin.blackout" = "關閉副螢幕";
+"builtin.blackout.help" = "快速鍵 ⌃⌥B 或右鍵點擊選單列圖示";
+"builtin.off" = "關閉";
+
+/* Scene Presets */
+"preset.office" = "辦公";
+"preset.reading" = "寫作";
+"preset.cinema" = "觀影";
+"preset.night" = "深夜";
+
+/* Quick Toggles */
+"toggle.sync" = "連動";
+"toggle.sunset" = "日落";
+"toggle.awake" = "常亮";
+
+/* Drawer & Advanced Controls */
+"more.hide" = "收起更多控制";
+"more.show" = "對比度 · 暗膜 · 輸入源 · 設定";
+"more.show.simple" = "暗膜 · 設定";
+"contrast.value" = "對比 %d%%";
+"dimmer.on" = "暗膜 -%d%%";
+"dimmer.off" = "暗膜 關";
+"input.label" = "輸入源";
+"launch.at.login" = "登入時自動啟動 Vesper";
+"hint.gestures" = "懸停圖示滾輪調亮 · 右鍵關副螢幕 · ⌃⌥↑/↓";
+"hint.gestures.single" = "懸停圖示滾輪調亮 · ⌃⌥↑/↓";
+
+/* HUD Notifications */
+"hud.sync.title" = "多螢幕同步";
+"hud.dimmer.title" = "暮色暗膜";
+"hud.dimmer.subtitle" = "暗度 %d%%";
+"hud.input.title" = "切換輸入源";
+"hud.builtin.wake.title" = "副螢幕已點亮";
+"hud.builtin.off.title" = "已關閉副螢幕";
+"hud.builtin.off.subtitle" = "右鍵點擊圖示或按 ⌃⌥B 恢復";
+"hud.preset.title" = "Vesper · %@";
+"hud.preset.night.subtitle" = "0%% 背光 + %d%% 暗膜";
+"hud.preset.normal.subtitle" = "亮度 %d%% · 對比 %d%%";
+"hud.preset.simple.subtitle" = "亮度 %d%%";
+"hud.sunset.on.title" = "日落護眼已開啟";
+"hud.sunset.on.subtitle" = "目前 %@ · 螢幕平滑同步至 %d%%";
+"hud.sunset.off.title" = "日落自動漸變已關閉";
+"hud.sunset.off.subtitle" = "恢復手動調節";

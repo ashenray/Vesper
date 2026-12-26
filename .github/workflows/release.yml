@@ -1,0 +1,131 @@
+name: Build & Release Vesper
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS Universal (.dmg & .zip)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Universal Binary (arm64 + x86_64, macOS 12+)
+        run: |
+          chmod +x build.sh
+          ./build.sh
+          file Vesper.app/Contents/MacOS/Vesper
+          xcrun lipo -info Vesper.app/Contents/MacOS/Vesper
+
+      - name: Package DMG and ZIP
+        run: |
+          mkdir -p dist dmg_stage
+          cp -R Vesper.app dmg_stage/Vesper.app
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "Vesper" -srcfolder dmg_stage -ov -format UDZO dist/Vesper-macOS-Universal.dmg
+          ditto -c -k --sequesterRsrc --keepParent Vesper.app dist/Vesper-macOS-Universal.zip
+          ls -lh dist/
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vesper-macos
+          path: dist/*
+
+  build-windows:
+    name: Build Windows Native (.exe & .zip)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile Vesper.exe with built-in .NET Framework csc.exe
+        shell: cmd
+        run: |
+          cd Vesper-Windows
+          set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          set "WPF=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF"
+          "%CSC%" /nologo /target:winexe /optimize+ /codepage:65001 /utf8output ^
+            /win32icon:Vesper.ico ^
+            /out:Vesper-Windows-x64.exe ^
+            /r:"%WPF%\PresentationFramework.dll" ^
+            /r:"%WPF%\PresentationCore.dll" ^
+            /r:"%WPF%\WindowsBase.dll" ^
+            /r:System.Xaml.dll ^
+            /r:System.Windows.Forms.dll ^
+            /r:System.Drawing.dll ^
+            /r:System.Management.dll ^
+            Vesper.cs
+          if errorlevel 1 exit /b 1
+          dir Vesper-Windows-x64.exe
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item Vesper-Windows/Vesper-Windows-x64.exe dist/Vesper-Windows-x64.exe
+          Compress-Archive -Path Vesper-Windows/Vesper-Windows-x64.exe,Vesper-Windows/Vesper.cs,Vesper-Windows/Vesper.ico,Vesper-Windows/Build-Vesper.bat -DestinationPath dist/Vesper-Windows.zip -Force
+          Get-ChildItem dist/
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vesper-windows
+          path: dist/*
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Determine tag
+        id: tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${{ github.event.inputs.tag || 'v1.0.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create or Update Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "Vesper ${{ steps.tag.outputs.name }}"
+          generate_release_notes: true
+          body: |
+            ## Vesper ${{ steps.tag.outputs.name }}
+
+            Native, lightweight display controller for **macOS** (Apple Silicon + Intel Universal Binary) and **Windows 10/11**.
+
+            ### Downloads
+            - **macOS (M1–M4 & Intel, macOS 12+)**: `Vesper-macOS-Universal.dmg` (or `Vesper-macOS-Universal.zip`)
+            - **Windows 10 / 11**: `Vesper-Windows-x64.exe` (standalone native executable, or `Vesper-Windows.zip` with source)
+
+            ### First-Launch Note (Unsigned Open-Source Build)
+            - **macOS**: Drag `Vesper.app` to `/Applications`. On first launch, right-click → **Open** (or run `xattr -cr /Applications/Vesper.app`).
+            - **Windows**: If SmartScreen prompts, click **More info → Run anyway**, or compile from source offline via `Build-Vesper.bat`.
+          files: |
+            release-assets/Vesper-macOS-Universal.dmg
+            release-assets/Vesper-macOS-Universal.zip
+            release-assets/Vesper-Windows-x64.exe
+            release-assets/Vesper-Windows.zip
