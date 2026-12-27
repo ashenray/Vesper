@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a display control, DDC/CI, HiDPI, or UI issue in Vesper
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / 系统平台
+      options:
+        - macOS (Apple Silicon M1–M4)
+        - macOS (Intel)
+        - Windows 10 / 11
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: OS & Vesper Version / 系统与 Vesper 版本
+      placeholder: "e.g. macOS 15.4 / Windows 11 24H2 · Vesper v1.2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: monitor
+    attributes:
+      label: Monitor Model & Connection / 显示器型号与连接方式
+      placeholder: "e.g. Dell U2723QX via USB-C (showing DDC / Native / Soft badge)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述与复现步骤
+      placeholder: Describe the issue clearly, including whether DDC/CI is enabled in your monitor OSD.
+    validations:
+      required: true

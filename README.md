@@ -21,7 +21,7 @@
 
 ## Preview / 界面预览
 
-| Dark Mode (EN) | Light Mode (EN) | Multi-Display (5K + Ultrawide + MacBook Pro) | Dark Mode (简体中文) |
+| Dark Mode (EN) | Light Mode (EN) | Multi-Display (5K + 4K + MacBook Pro) | Dark Mode (简体中文) |
 | :---: | :---: | :---: | :---: |
 | <img src="assets/preview-dark.png" width="210" alt="Dark Mode" /> | <img src="assets/preview-light.png" width="210" alt="Light Mode" /> | <img src="assets/preview-dual-dark.png" width="210" alt="Multi-Display" /> | <img src="assets/preview-zh-dark.png" width="210" alt="Chinese Dark Mode" /> |
 
@@ -39,6 +39,7 @@
 - **Multi-Screen Sync & Sunset Auto-Dim / 多屏联动 & 日落自动护眼**: Bidirectional brightness sync across built-in and multiple external displays, plus a smooth dusk curve (`16:30 → 20:30`).
 - **One-Click Laptop Blackout & Keep Awake / 一键熄灭副屏 & 防休眠**: Safely blacks out your built-in display while docked (automatically disabled when unplugged so you can never black out your only screen).
 - **Native System Theme & Localization / 原生跟随系统外观与语言**: Automatically adapts to Light/Dark Mode, System Accent Color, and system language (**English**, **简体中文**, **繁體中文**).
+- **Silent Update Notifications / 无打扰版本更新提示**: Checks GitHub Releases at most once every 24 hours with zero popups, surfacing a subtle header badge (`↑ vX.Y.Z`) only when a newer release is available.
 - **Zero Dependencies & Tiny Footprint / 零第三方依赖**：Built purely on native system frameworks (`~0.1%` idle CPU).
 
 ---
