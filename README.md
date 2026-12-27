@@ -48,10 +48,13 @@
 
 Download the latest binaries from [**GitHub Releases**](https://github.com/ashenray/Vesper/releases/latest):
 
-### macOS (`Vesper-macOS-Universal.dmg`)
-- Supports **Apple Silicon (M1/M2/M3/M4)** and **Intel Macs** running **macOS 12 Monterey or later**.
-- Open the `.dmg` and drag **Vesper.app** into **Applications**.
-- **First launch (unsigned open-source build — macOS 15+ Gatekeeper)**:
+### macOS (Apple Silicon & Intel, macOS 12+)
+- **Homebrew (Recommended / 推荐，一行安装且自动跳过未签名弹窗)**:
+  ```zsh
+  brew install --cask --no-quarantine ashenray/tap/vesper
+  ```
+- **Manual Download**: Open `Vesper-v*-macOS-Universal.dmg` from [**GitHub Releases**](https://github.com/ashenray/Vesper/releases/latest) and drag **Vesper.app** into **Applications**.
+- **First launch (manual DMG — macOS 15+ Gatekeeper)**:
   - **GUI**: Click **Done** on the Gatekeeper dialog → open **System Settings → Privacy & Security** → scroll to the bottom and click **Open Anyway** (**系统设置 → 隐私与安全性 → 仍要打开**).
   - **Terminal** (fastest):
     ```zsh
