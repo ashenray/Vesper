@@ -25,7 +25,7 @@ using WinForms = System.Windows.Forms;
 [assembly: AssemblyTitle("Vesper")]
 [assembly: AssemblyDescription("Native Display Controller for Windows")]
 [assembly: AssemblyProduct("Vesper")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace VesperWindows
 {
@@ -1805,7 +1805,7 @@ namespace VesperWindows
         {
             Version v = Assembly.GetExecutingAssembly().GetName().Version;
             if (v != null) return v.Major + "." + v.Minor + "." + v.Build;
-            return "1.2.0";
+            return "1.3.0";
         }
 
         private static long GetUnixNow()
@@ -2126,7 +2126,7 @@ namespace VesperWindows
                 Margin = new Thickness(0, 0, 6, 0)
             };
             Version ver = Assembly.GetExecutingAssembly().GetName().Version;
-            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.2.0";
+            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.3.0";
             TextBlock titleTb = new TextBlock
             {
                 Text = "Vesper",

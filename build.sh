@@ -14,6 +14,7 @@ cp -R "$PROJ/Resources"/*.lproj "$APP/Contents/Resources/"
 
 SOURCES=(
   "$PROJ/Sources/Localization.swift"
+  "$PROJ/Sources/AmbientLightSensor.swift"
   "$PROJ/Sources/DDCManager.swift"
   "$PROJ/Sources/DisplayController.swift"
   "$PROJ/Sources/HUDWindow.swift"

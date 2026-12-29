@@ -209,6 +209,8 @@ private struct SegmentedTrack<Item: Identifiable>: View {
 private struct ControlCenterModeTile: View {
     let icon: String
     let label: String
+    var badgeText: String? = nil
+    var helpText: String? = nil
     @Binding var isOn: Bool
 
     @Environment(\.colorScheme) private var colorScheme
@@ -238,7 +240,14 @@ private struct ControlCenterModeTile: View {
                     .font(.system(size: 11, weight: isOn ? .semibold : .medium))
                     .foregroundStyle(isOn ? Color.primary : Color.secondary)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                Spacer(minLength: 2)
+                if let badge = badgeText, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(isOn ? Color.accentColor : Color.secondary.opacity(0.75))
+                        .lineLimit(1)
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
@@ -263,6 +272,119 @@ private struct ControlCenterModeTile: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .help(helpText ?? "")
+    }
+}
+
+// MARK: - Minimalist Optical Adaptive Lux Curve Preview (Inside Advanced Drawer)
+private struct AdaptiveCurveMiniGraph: View {
+    let primaryCurve: AdaptiveLuxCurve
+    let secondaryCurve: AdaptiveLuxCurve?
+    let currentLux: Double?
+    let isActive: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let minLog: Double = 0.0   // 0 lx
+    private let maxLog: Double = 3.25  // ~1780 lx
+
+    private func xPos(logLux: Double, width: CGFloat) -> CGFloat {
+        let norm = max(0.0, min(1.0, (logLux - minLog) / (maxLog - minLog)))
+        return CGFloat(norm) * width
+    }
+
+    private func yPos(brightness: Double, height: CGFloat) -> CGFloat {
+        let norm = max(0.0, min(1.0, brightness / 100.0))
+        return height - CGFloat(norm) * height
+    }
+
+    var body: some View {
+        let surf = OpticalSurface(colorScheme: colorScheme)
+        VStack(spacing: 4) {
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                ZStack {
+                    // Subtle 50% optical reference line
+                    Path { p in
+                        p.move(to: CGPoint(x: 0, y: h * 0.5))
+                        p.addLine(to: CGPoint(x: w, y: h * 0.5))
+                    }
+                    .stroke(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.07), style: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
+
+                    // Optional secondary curve (MacBook built-in logarithmic panel curve)
+                    if let sec = secondaryCurve {
+                        Path { p in
+                            let steps = 40
+                            for s in 0...steps {
+                                let logL = minLog + (maxLog - minLog) * Double(s) / Double(steps)
+                                let pt = CGPoint(x: xPos(logLux: logL, width: w), y: yPos(brightness: sec.evaluate(logLux: logL), height: h))
+                                if s == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+                            }
+                        }
+                        .stroke(Color.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1.0, dash: [3, 2.5]))
+                    }
+
+                    // Primary adaptive curve
+                    Path { p in
+                        let steps = 48
+                        for s in 0...steps {
+                            let logL = minLog + (maxLog - minLog) * Double(s) / Double(steps)
+                            let pt = CGPoint(x: xPos(logLux: logL, width: w), y: yPos(brightness: primaryCurve.evaluate(logLux: logL), height: h))
+                            if s == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+                        }
+                    }
+                    .stroke(
+                        isActive ? Color.accentColor : Color.secondary.opacity(0.7),
+                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                    )
+
+                    // 5 learned anchor points
+                    ForEach(0..<AdaptiveLuxCurve.anchorLogLux.count, id: \.self) { i in
+                        let cx = xPos(logLux: AdaptiveLuxCurve.anchorLogLux[i], width: w)
+                        let cy = yPos(brightness: primaryCurve.anchors[i], height: h)
+                        Circle()
+                            .fill(isActive ? Color.accentColor.opacity(0.75) : Color.secondary.opacity(0.55))
+                            .frame(width: 3.5, height: 3.5)
+                            .position(x: cx, y: cy)
+                    }
+
+                    // Live current ambient Lux dot
+                    if let lux = currentLux {
+                        let logL = log10(max(0.0, lux) + 1.0)
+                        let cx = xPos(logLux: logL, width: w)
+                        let cy = yPos(brightness: primaryCurve.evaluate(logLux: logL), height: h)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 7, height: 7)
+                            .overlay(
+                                Circle()
+                                    .stroke(isActive ? Color.accentColor : Color.secondary, lineWidth: 1.8)
+                            )
+                            .position(x: cx, y: cy)
+                    }
+                }
+            }
+            .frame(height: 40)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(surf.recessedTrack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(surf.cardBorder.opacity(0.75), lineWidth: 0.5)
+            )
+
+            HStack {
+                Text("2 lx")
+                Spacer()
+                Text("60 lx")
+                Spacer()
+                Text("1k lx")
+            }
+            .font(.system(size: 8.5, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 4)
+        }
     }
 }
 
@@ -424,7 +546,18 @@ struct VesperPopoverView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+    }
+
+    private var sensorBadgeText: String? {
+        guard controller.ambientSensorAvailable else { return nil }
+        if controller.ambientLidClosed {
+            return controller.ambientAutoBrightness ? L("sensor.lid.closed") : nil
+        }
+        if let lux = controller.currentAmbientLux {
+            return "\(Int(lux.rounded())) lx"
+        }
+        return nil
     }
 
     private var drawerCollapsedLabel: String {
@@ -690,13 +823,40 @@ struct VesperPopoverView: View {
                     .strokeBorder(surf.cardBorder, lineWidth: 0.75)
             )
 
-            // 4. Control Center Mode Tiles (22px Circular Accent Badge)
-            HStack(spacing: 8) {
-                if controller.totalDisplayCount >= 2 {
-                    ControlCenterModeTile(icon: "link", label: L("toggle.sync"), isOn: $controller.syncToMac)
+            // 4. Control Center Mode Tiles (2x2 Grid when Sync + Sensor both available, else single row)
+            if controller.totalDisplayCount >= 2 && controller.ambientSensorAvailable {
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ControlCenterModeTile(icon: "link", label: L("toggle.sync"), isOn: $controller.syncToMac)
+                        ControlCenterModeTile(
+                            icon: "sun.max.fill",
+                            label: L("toggle.sensor"),
+                            badgeText: sensorBadgeText,
+                            helpText: L("sensor.help"),
+                            isOn: $controller.ambientAutoBrightness
+                        )
+                    }
+                    HStack(spacing: 8) {
+                        ControlCenterModeTile(icon: "sunset.fill", label: L("toggle.sunset"), isOn: $controller.sunsetAutoDim)
+                        ControlCenterModeTile(icon: "cup.and.saucer.fill", label: L("toggle.awake"), isOn: $controller.keepAwake)
+                    }
                 }
-                ControlCenterModeTile(icon: "sunset.fill", label: L("toggle.sunset"), isOn: $controller.sunsetAutoDim)
-                ControlCenterModeTile(icon: "cup.and.saucer.fill", label: L("toggle.awake"), isOn: $controller.keepAwake)
+            } else {
+                HStack(spacing: 8) {
+                    if controller.totalDisplayCount >= 2 {
+                        ControlCenterModeTile(icon: "link", label: L("toggle.sync"), isOn: $controller.syncToMac)
+                    } else if controller.ambientSensorAvailable {
+                        ControlCenterModeTile(
+                            icon: "sun.max.fill",
+                            label: L("toggle.sensor"),
+                            badgeText: controller.ambientAutoBrightness ? sensorBadgeText : nil,
+                            helpText: L("sensor.help"),
+                            isOn: $controller.ambientAutoBrightness
+                        )
+                    }
+                    ControlCenterModeTile(icon: "sunset.fill", label: L("toggle.sunset"), isOn: $controller.sunsetAutoDim)
+                    ControlCenterModeTile(icon: "cup.and.saucer.fill", label: L("toggle.awake"), isOn: $controller.keepAwake)
+                }
             }
 
             // 5. Quiet Disclosure Footer & Advanced Controls Drawer
@@ -778,6 +938,57 @@ struct VesperPopoverView: View {
                         }
 
                         Divider().opacity(0.45)
+
+                        if controller.ambientSensorAvailable {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Text(L("sensor.drawer.label"))
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.primary.opacity(0.9))
+                                    if controller.ambientLidClosed {
+                                        Text(L("sensor.lid.closed"))
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                    } else if let lux = controller.currentAmbientLux {
+                                        Text("\(Int(lux.rounded())) lx")
+                                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if controller.isCircadianSofteningActive {
+                                        Text(L("sensor.circadian.tag"))
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                    Spacer()
+                                    if controller.hasAmbientCurveCustomization {
+                                        Button(action: { controller.resetAmbientCurves() }) {
+                                            Text(L("sensor.reset.bias"))
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(Color.accentColor)
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 2.5)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                        .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.10))
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+
+                                AdaptiveCurveMiniGraph(
+                                    primaryCurve: controller.externalDisplays.isEmpty
+                                        ? controller.previewBuiltInCurve
+                                        : controller.previewExternalCurve,
+                                    secondaryCurve: (!controller.externalDisplays.isEmpty && controller.builtInAvailable)
+                                        ? controller.previewBuiltInCurve
+                                        : nil,
+                                    currentLux: controller.ambientLidClosed ? nil : controller.currentAmbientLux,
+                                    isActive: controller.ambientAutoBrightness
+                                )
+                            }
+                        }
 
                         HStack {
                             Text(L("launch.at.login"))

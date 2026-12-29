@@ -24,8 +24,14 @@
 
 /* Quick Toggles */
 "toggle.sync" = "联动";
+"toggle.sensor" = "感光";
 "toggle.sunset" = "日落";
 "toggle.awake" = "常亮";
+"sensor.lid.closed" = "合盖暂停";
+"sensor.drawer.label" = "环境光学习曲线";
+"sensor.circadian.tag" = "· 夜间柔化";
+"sensor.reset.bias" = "重置曲线";
+"sensor.help" = "5 锚点分段学习不同光线下你的偏好，可与「日落」叠加实现夜间柔化与深夜自动暗膜";
 
 /* Drawer & Advanced Controls */
 "more.hide" = "收起更多控制";
@@ -62,3 +68,12 @@
 "hud.sunset.on.subtitle" = "当前 %@ · 屏幕平滑同步至 %d%%";
 "hud.sunset.off.title" = "日落自动渐变已关闭";
 "hud.sunset.off.subtitle" = "恢复手动调节";
+"hud.sensor.on.title" = "环境光感应已开启";
+"hud.sensor.on.subtitle" = "当前 %d lx · 自动调至 %d%%";
+"hud.sensor.on.lid" = "检测到合盖 · 开盖后自动跟光";
+"hud.sensor.off.title" = "环境光感应已关闭";
+"hud.sensor.off.subtitle" = "恢复手动调节";
+"hud.sensor.reset.title" = "感光曲线已重置";
+"hud.sensor.reset.subtitle" = "恢复默认双屏光学映射曲线";
+"hud.circadian.on.title" = "光感 × 昼夜节律已融合";
+"hud.circadian.on.subtitle" = "实时跟光，并在 19:30 后自动柔暗护眼";

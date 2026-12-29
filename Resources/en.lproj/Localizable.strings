@@ -24,8 +24,14 @@
 
 /* Quick Toggles */
 "toggle.sync" = "Sync";
+"toggle.sensor" = "Sensor";
 "toggle.sunset" = "Sunset";
 "toggle.awake" = "Awake";
+"sensor.lid.closed" = "Lid closed";
+"sensor.drawer.label" = "Adaptive Lux Curve";
+"sensor.circadian.tag" = "· Night Soften";
+"sensor.reset.bias" = "Reset Curve";
+"sensor.help" = "5-point curve learns dark & bright preferences separately; pairs with Sunset for night softening";
 
 /* Drawer & Advanced Controls */
 "more.hide" = "Hide Controls";
@@ -62,3 +68,12 @@
 "hud.sunset.on.subtitle" = "%@ · Displays → %d%%";
 "hud.sunset.off.title" = "Sunset Auto-Dim Off";
 "hud.sunset.off.subtitle" = "Manual brightness restored";
+"hud.sensor.on.title" = "Ambient Sensor On";
+"hud.sensor.on.subtitle" = "%d lx · Adaptive target %d%%";
+"hud.sensor.on.lid" = "Lid closed · Paused until opened";
+"hud.sensor.off.title" = "Ambient Sensor Off";
+"hud.sensor.off.subtitle" = "Manual brightness restored";
+"hud.sensor.reset.title" = "Adaptive Curve Reset";
+"hud.sensor.reset.subtitle" = "Default dual-panel optical curves restored";
+"hud.circadian.on.title" = "Sensor × Circadian Active";
+"hud.circadian.on.subtitle" = "Live lux tracking with gentle evening softening";

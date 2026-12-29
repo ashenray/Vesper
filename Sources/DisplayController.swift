@@ -413,6 +413,22 @@ final class DisplayController: ObservableObject {
         ScenePreset(id: "night",   nameKey: "preset.night",   icon: "moon.stars.fill",   brightness: 0,  contrast: 55, extraDim: 0.30),
     ]
 
+    /// Maps Apple-aligned perceptual UI brightness (0..100%) <-> linear DDC hardware VCP 0x10.
+    /// Aligns linear 27"+ external DDC monitors to the MacBook logarithmic brightness scale so identical UI %
+    /// looks visually balanced AND stays numerically synchronized when Sync is enabled.
+    private static let ddcPerceptualGamma: Double = 1.85
+
+    static func ddcRaw(fromPerceptual pct: Double, maxVal: UInt16) -> UInt16 {
+        let clamped = max(0.0, min(100.0, pct))
+        let linear = pow(clamped / 100.0, ddcPerceptualGamma)
+        return UInt16((linear * Double(max(1, maxVal))).rounded())
+    }
+
+    static func perceptual(fromDDCRaw raw: UInt16, maxVal: UInt16) -> Double {
+        let linear = max(0.0, min(1.0, Double(raw) / Double(max(1, maxVal))))
+        return (pow(linear, 1.0 / ddcPerceptualGamma) * 100.0).rounded()
+    }
+
     private let ddcManager = UniversalDDCManager()
     private let nativeBrightness = NativeBrightnessService()
     private let dimmer = SoftwareDimmer()
@@ -442,11 +458,21 @@ final class DisplayController: ObservableObject {
 
     @Published var syncToMac: Bool = UserDefaults.standard.bool(forKey: "syncToMac") {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(syncToMac, forKey: "syncToMac")
-            guard syncToMac else { return }
+            guard syncToMac else {
+                syncPublishedCurves()
+                return
+            }
             if builtInAvailable && !isBuiltInBlackout && !externalDisplays.isEmpty {
+                if ambientAutoBrightness {
+                    for disp in externalDisplays {
+                        ambientExternalCurves[disp.name] = ambientBuiltInCurve
+                    }
+                    saveAmbientCurves()
+                }
                 for disp in externalDisplays {
-                    setExternalBrightness(builtInBrightness, for: disp.id, showHUD: false, propagate: false)
+                    setExternalBrightness(builtInBrightness, for: disp.id, showHUD: false, propagate: false, learnAmbientBias: false)
                 }
                 HUDWindow.shared.show(
                     icon: "sun.max.fill",
@@ -455,8 +481,14 @@ final class DisplayController: ObservableObject {
                     subtitle: "\(Int(builtInBrightness))%"
                 )
             } else if externalDisplays.count >= 2, let first = externalDisplays.first {
+                if ambientAutoBrightness, let baseCurve = ambientExternalCurves[first.name] {
+                    for disp in externalDisplays.dropFirst() {
+                        ambientExternalCurves[disp.name] = baseCurve
+                    }
+                    saveAmbientCurves()
+                }
                 for disp in externalDisplays.dropFirst() {
-                    setExternalBrightness(first.brightness, for: disp.id, showHUD: false, propagate: false)
+                    setExternalBrightness(first.brightness, for: disp.id, showHUD: false, propagate: false, learnAmbientBias: false)
                 }
             }
         }
@@ -464,11 +496,55 @@ final class DisplayController: ObservableObject {
 
     @Published var sunsetAutoDim: Bool = UserDefaults.standard.bool(forKey: "sunsetAutoDim") {
         didSet {
+            guard isInitialized else { return }
             UserDefaults.standard.set(sunsetAutoDim, forKey: "sunsetAutoDim")
             if sunsetAutoDim {
-                applySunsetBrightness(showHUD: true)
-            } else {
+                if ambientAutoBrightness {
+                    // Circadian fusion mode: Sunset softly modulates the live Lux curve at night
+                    applyAmbientBrightness(forceImmediate: true, showHUD: false)
+                    HUDWindow.shared.show(
+                        icon: "sunset.fill",
+                        title: L("hud.circadian.on.title"),
+                        progress: nil,
+                        subtitle: L("hud.circadian.on.subtitle")
+                    )
+                } else {
+                    applySunsetBrightness(showHUD: true)
+                }
+            } else if !suppressToggleHUD {
+                if ambientAutoBrightness {
+                    applyAmbientBrightness(forceImmediate: true, showHUD: false)
+                }
                 HUDWindow.shared.show(icon: "sunset", title: L("hud.sunset.off.title"), progress: nil, subtitle: L("hud.sunset.off.subtitle"))
+            }
+        }
+    }
+
+    @Published var ambientSensorAvailable: Bool = false
+    @Published var currentAmbientLux: Double? = nil
+    @Published var ambientLidClosed: Bool = false
+    @Published var hasAmbientCurveCustomization: Bool = false
+    @Published var previewExternalCurve: AdaptiveLuxCurve = .defaultExternal()
+    @Published var previewBuiltInCurve: AdaptiveLuxCurve = .defaultBuiltIn()
+
+    @Published var ambientAutoBrightness: Bool = UserDefaults.standard.bool(forKey: "ambientAutoBrightness") {
+        didSet {
+            guard isInitialized else { return }
+            UserDefaults.standard.set(ambientAutoBrightness, forKey: "ambientAutoBrightness")
+            if ambientAutoBrightness {
+                activePresetID = nil
+                smoothedLogLux = nil
+                ambientPauseUntil = .distantPast
+                applyAmbientBrightness(forceImmediate: true, showHUD: true)
+            } else {
+                if extraDimOwnedBySensor {
+                    extraDimOwnedBySensor = false
+                    extraDim = 0.0
+                    applyExtraDimOverlays()
+                }
+                if !suppressToggleHUD {
+                    HUDWindow.shared.show(icon: "sun.min", title: L("hud.sensor.off.title"), progress: nil, subtitle: L("hud.sensor.off.subtitle"))
+                }
             }
         }
     }
@@ -506,6 +582,7 @@ final class DisplayController: ObservableObject {
     private var inputWriteGen: [CGDirectDisplayID: Int] = [:]
     private var probedDisplaySignatures: Set<String> = []
     private var pendingSunsetApply: Bool = false
+    private var pendingAmbientApply: Bool = false
     private var pendingWakeReconcile: Bool = false
     private var wakeRetryCount: Int = 0
     private var wakeWorkItems: [DispatchWorkItem] = []
@@ -513,14 +590,39 @@ final class DisplayController: ObservableObject {
     private var contrastDebounce: [CGDirectDisplayID: DispatchWorkItem] = [:]
     private var pollTimer: Timer?
     private var sunsetTimer: Timer?
+    private var ambientTimer: Timer?
     private var builtInRampTimer: Timer?
+    private let ambientSensor = AmbientLightSensor()
+    private var isInitialized: Bool = false
+    private var suppressToggleHUD: Bool = false
+    private var isApplyingAmbient: Bool = false
+    private var extraDimOwnedBySensor: Bool = false
+    private var smoothedLogLux: Double? = nil
+    private var ambientPauseUntil: Date = .distantPast
+    private var ambientExternalCurves: [String: AdaptiveLuxCurve] = [:]
+    private var ambientBuiltInCurve: AdaptiveLuxCurve = .defaultBuiltIn()
     private let launchAgentPath = (NSHomeDirectory() as NSString).appendingPathComponent("Library/LaunchAgents/com.shen.vesper.plist")
 
     init() {
         launchAtLogin = FileManager.default.fileExists(atPath: launchAgentPath)
-        pendingSunsetApply = sunsetAutoDim
+        ambientSensorAvailable = ambientSensor.isAvailable
+        if !ambientSensorAvailable && ambientAutoBrightness {
+            ambientAutoBrightness = false
+            UserDefaults.standard.set(false, forKey: "ambientAutoBrightness")
+        }
+        loadAmbientCurves()
+        if ambientSensorAvailable {
+            ambientLidClosed = ambientSensor.isClamshellClosed()
+            if let lux = ambientSensor.readLux() {
+                currentAmbientLux = lux
+                smoothedLogLux = log10(max(0.0, lux) + 1.0)
+            }
+        }
+        pendingSunsetApply = sunsetAutoDim && !ambientAutoBrightness
+        pendingAmbientApply = ambientAutoBrightness
         pendingWakeReconcile = syncToMac
         builtInName = Self.detectBuiltInDisplayName()
+        isInitialized = true
         refreshHardware(forceCapabilityProbe: true)
         startTimers()
         NotificationCenter.default.addObserver(
@@ -552,6 +654,7 @@ final class DisplayController: ObservableObject {
     func cleanup() {
         pollTimer?.invalidate()
         sunsetTimer?.invalidate()
+        ambientTimer?.invalidate()
         builtInRampTimer?.invalidate()
         for item in wakeWorkItems { item.cancel() }
         wakeWorkItems.removeAll()
@@ -609,6 +712,7 @@ final class DisplayController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             guard let self, !self.screensAsleep else { return }
             self.probedDisplaySignatures.removeAll()
+            if self.ambientAutoBrightness { self.pendingAmbientApply = true }
             if self.sunsetAutoDim { self.pendingSunsetApply = true }
             if self.syncToMac { self.pendingWakeReconcile = true }
             self.refreshHardware(forceCapabilityProbe: true)
@@ -626,6 +730,7 @@ final class DisplayController: ObservableObject {
         for delay in [1.8, 4.5] {
             let item = DispatchWorkItem { [weak self] in
                 guard let self, !self.screensAsleep else { return }
+                if self.ambientAutoBrightness { self.pendingAmbientApply = true }
                 if self.sunsetAutoDim { self.pendingSunsetApply = true }
                 if self.syncToMac { self.pendingWakeReconcile = true }
                 self.refreshHardware(forceCapabilityProbe: false)
@@ -727,7 +832,12 @@ final class DisplayController: ObservableObject {
 
         // 3. Probe DDC channels for non-native external displays
         guard !ddcCandidates.isEmpty else {
-            if pendingSunsetApply && sunsetAutoDim {
+            if pendingAmbientApply && ambientAutoBrightness {
+                pendingAmbientApply = false
+                pendingSunsetApply = false
+                pendingWakeReconcile = false
+                applyAmbientBrightness(forceImmediate: true, showHUD: false)
+            } else if pendingSunsetApply && sunsetAutoDim {
                 pendingSunsetApply = false
                 pendingWakeReconcile = false
                 applySunsetBrightness(showHUD: false)
@@ -735,7 +845,7 @@ final class DisplayController: ObservableObject {
                 pendingWakeReconcile = false
                 if builtInAvailable && !isBuiltInBlackout {
                     for disp in externalDisplays where abs(disp.brightness - builtInBrightness) >= 2.0 {
-                        setExternalBrightness(builtInBrightness, for: disp.id, showHUD: false, propagate: false)
+                        setExternalBrightness(builtInBrightness, for: disp.id, showHUD: false, propagate: false, learnAmbientBias: false)
                     }
                 }
             }
@@ -789,7 +899,7 @@ final class DisplayController: ObservableObject {
                             d.backend = .ddc
                             d.brightnessMax = res.max
                             if (self.brightnessWriteGen[id] ?? 0) == (brGens[id] ?? 0) {
-                                d.brightness = (Double(res.current) / Double(res.max) * 100.0).rounded()
+                                d.brightness = Self.perceptual(fromDDCRaw: res.current, maxVal: res.max)
                             }
                         }
                     } else {
@@ -838,7 +948,7 @@ final class DisplayController: ObservableObject {
 
                 // If any external display fell back to software during early wake (DDC still booting), retry cleanly
                 let anyUnready = self.externalDisplays.contains { $0.backend == .softwareFallback }
-                if anyUnready && (self.pendingSunsetApply || self.pendingWakeReconcile) && self.wakeRetryCount < 3 && !self.screensAsleep {
+                if anyUnready && (self.pendingAmbientApply || self.pendingSunsetApply || self.pendingWakeReconcile) && self.wakeRetryCount < 3 && !self.screensAsleep {
                     self.wakeRetryCount += 1
                     let retry = DispatchWorkItem { [weak self] in
                         guard let self, !self.screensAsleep else { return }
@@ -849,7 +959,12 @@ final class DisplayController: ObservableObject {
                     return
                 }
 
-                if self.pendingSunsetApply && self.sunsetAutoDim {
+                if self.pendingAmbientApply && self.ambientAutoBrightness {
+                    self.pendingAmbientApply = false
+                    self.pendingSunsetApply = false
+                    self.pendingWakeReconcile = false
+                    self.applyAmbientBrightness(forceImmediate: true, showHUD: false)
+                } else if self.pendingSunsetApply && self.sunsetAutoDim {
                     self.pendingSunsetApply = false
                     self.pendingWakeReconcile = false
                     self.applySunsetBrightness(showHUD: false)
@@ -857,11 +972,11 @@ final class DisplayController: ObservableObject {
                     self.pendingWakeReconcile = false
                     if self.builtInAvailable && !self.isBuiltInBlackout {
                         for disp in self.externalDisplays where abs(disp.brightness - self.builtInBrightness) >= 2.0 {
-                            self.setExternalBrightness(self.builtInBrightness, for: disp.id, showHUD: false, propagate: false)
+                            self.setExternalBrightness(self.builtInBrightness, for: disp.id, showHUD: false, propagate: false, learnAmbientBias: false)
                         }
                     } else if self.externalDisplays.count >= 2, let first = self.externalDisplays.first {
                         for disp in self.externalDisplays.dropFirst() where abs(disp.brightness - first.brightness) >= 2.0 {
-                            self.setExternalBrightness(first.brightness, for: disp.id, showHUD: false, propagate: false)
+                            self.setExternalBrightness(first.brightness, for: disp.id, showHUD: false, propagate: false, learnAmbientBias: false)
                         }
                     }
                 }
@@ -906,7 +1021,8 @@ final class DisplayController: ObservableObject {
         for id: CGDirectDisplayID,
         showHUD: Bool = false,
         propagate: Bool = true,
-        clearPreset: Bool = true
+        clearPreset: Bool = true,
+        learnAmbientBias: Bool = true
     ) {
         guard let idx = externalDisplays.firstIndex(where: { $0.id == id }) else { return }
         let clamped = max(0, min(100, value.rounded()))
@@ -919,12 +1035,23 @@ final class DisplayController: ObservableObject {
         let name = externalDisplays[idx].name
         externalDisplays[idx].brightness = clamped
 
+        // Learn local Gaussian adjustment on this display's 5-point adaptive Lux curve
+        if ambientAutoBrightness && !isApplyingAmbient && learnAmbientBias, let lux = currentAmbientLux {
+            let mult = circadianMultiplier()
+            let unscaledTarget = max(0.0, min(100.0, clamped / max(0.5, mult)))
+            var curve = ambientExternalCurves[name] ?? .defaultExternal()
+            curve.learn(atLux: lux, targetBrightness: unscaledTarget)
+            ambientExternalCurves[name] = curve
+            saveAmbientCurves()
+            ambientPauseUntil = Date().addingTimeInterval(3.0)
+        }
+
         switch backend {
         case .nativeDisplayServices:
             nativeBrightness.setBrightness(id, value: Float(clamped / 100.0))
         case .ddc:
             brightnessDebounce[id]?.cancel()
-            let rawTarget = UInt16((clamped / 100.0 * Double(maxVal)).rounded())
+            let rawTarget = Self.ddcRaw(fromPerceptual: clamped, maxVal: maxVal)
             let item = DispatchWorkItem { [weak self] in
                 self?.ddcManager.channel(for: id)?.writeVCP(0x10, value: rawTarget)
             }
@@ -934,10 +1061,11 @@ final class DisplayController: ObservableObject {
             applyExtraDimOverlays()
         }
 
+        // Lockstep Sync: whenever Sync is ON (including alongside Sensor), keep all displays numerically aligned
         if propagate && syncToMac {
             // Sync other external displays
             for other in externalDisplays where other.id != id {
-                setExternalBrightness(clamped, for: other.id, showHUD: false, propagate: false, clearPreset: false)
+                setExternalBrightness(clamped, for: other.id, showHUD: false, propagate: false, clearPreset: false, learnAmbientBias: learnAmbientBias)
             }
             // Sync built-in display with 6% visible floor so it never accidentally blacks out
             if builtInAvailable && !isBuiltInBlackout, let bid = nativeBrightness.builtInDisplayID {
@@ -947,6 +1075,12 @@ final class DisplayController: ObservableObject {
                 lastObservedBuiltIn = f
                 savedBuiltInBrightness = f
                 nativeBrightness.setBrightness(bid, value: f)
+                if ambientAutoBrightness && !isApplyingAmbient && learnAmbientBias, let lux = currentAmbientLux {
+                    let mult = circadianMultiplier()
+                    let unscaledTarget = max(0.0, min(100.0, syncedPct / max(0.5, mult)))
+                    ambientBuiltInCurve.learn(atLux: lux, targetBrightness: unscaledTarget)
+                    saveAmbientCurves()
+                }
             }
         }
 
@@ -985,9 +1119,14 @@ final class DisplayController: ObservableObject {
             return
         }
 
-        let target = max(0, min(100, primary.brightness + delta))
-        for (i, disp) in externalDisplays.enumerated() {
-            setExternalBrightness(target, for: disp.id, showHUD: i == 0, propagate: i == 0)
+        if syncToMac {
+            let target = max(0, min(100, primary.brightness + delta))
+            setExternalBrightness(target, for: primary.id, showHUD: true, propagate: true)
+        } else {
+            for (i, disp) in externalDisplays.enumerated() {
+                let next = max(0, min(100, disp.brightness + delta))
+                setExternalBrightness(next, for: disp.id, showHUD: i == 0, propagate: false)
+            }
         }
     }
 
@@ -1012,6 +1151,9 @@ final class DisplayController: ObservableObject {
     func setExtraDim(_ value: Double, clearPreset: Bool = true) {
         let clamped = max(0.0, min(0.55, value))
         if clearPreset { activePresetID = nil }
+        if !isApplyingAmbient {
+            extraDimOwnedBySensor = false
+        }
         extraDim = clamped
         applyExtraDimOverlays()
     }
@@ -1026,7 +1168,7 @@ final class DisplayController: ObservableObject {
     }
 
     // MARK: - Built-in Display Control
-    func setBuiltInBrightness(_ value: Double, propagateToExternal: Bool = true) {
+    func setBuiltInBrightness(_ value: Double, propagateToExternal: Bool = true, learnAmbientBias: Bool = true) {
         guard let bid = nativeBrightness.builtInDisplayID else { return }
         builtInRampTimer?.invalidate()
         isRampingBuiltIn = false
@@ -1038,6 +1180,13 @@ final class DisplayController: ObservableObject {
         if f > 0.02 {
             savedBuiltInBrightness = f
             isBuiltInBlackout = false
+            if ambientAutoBrightness && !isApplyingAmbient && learnAmbientBias, let lux = currentAmbientLux {
+                let mult = circadianMultiplier()
+                let unscaledTarget = max(0.0, min(100.0, clamped / max(0.5, mult)))
+                ambientBuiltInCurve.learn(atLux: lux, targetBrightness: unscaledTarget)
+                saveAmbientCurves()
+                ambientPauseUntil = Date().addingTimeInterval(3.0)
+            }
         } else {
             isBuiltInBlackout = true
         }
@@ -1046,7 +1195,7 @@ final class DisplayController: ObservableObject {
 
         if propagateToExternal && syncToMac && f > 0.02 {
             for disp in externalDisplays {
-                setExternalBrightness(clamped, for: disp.id, showHUD: false, propagate: false)
+                setExternalBrightness(clamped, for: disp.id, showHUD: false, propagate: false, learnAmbientBias: learnAmbientBias)
             }
         }
     }
@@ -1084,7 +1233,10 @@ final class DisplayController: ObservableObject {
         haptic()
         if isBuiltInBlackout {
             let target: Float
-            if sunsetAutoDim {
+            if ambientAutoBrightness, let lux = currentAmbientLux {
+                let b = max(6.0, min(100.0, (ambientBuiltInCurve.evaluate(lux: lux) * circadianMultiplier()).rounded()))
+                target = Float(b / 100.0)
+            } else if sunsetAutoDim {
                 target = max(0.06, Float(currentSunsetTarget() / 100.0))
             } else if syncToMac, let ext = externalDisplays.first {
                 target = max(0.06, Float(ext.brightness / 100.0))
@@ -1111,6 +1263,11 @@ final class DisplayController: ObservableObject {
     // MARK: - Scene Presets
     func applyPreset(_ preset: ScenePreset) {
         haptic()
+        if ambientAutoBrightness {
+            suppressToggleHUD = true
+            ambientAutoBrightness = false
+            suppressToggleHUD = false
+        }
         activePresetID = preset.id
 
         if externalDisplays.isEmpty {
@@ -1122,7 +1279,7 @@ final class DisplayController: ObservableObject {
             setExtraDim(preset.extraDim, clearPreset: false)
         } else {
             for (i, disp) in externalDisplays.enumerated() {
-                setExternalBrightness(preset.brightness, for: disp.id, showHUD: false, propagate: i == 0 && syncToMac, clearPreset: false)
+                setExternalBrightness(preset.brightness, for: disp.id, showHUD: false, propagate: i == 0 && syncToMac, clearPreset: false, learnAmbientBias: false)
                 if disp.backend == .ddc {
                     setExternalContrast(preset.contrast, for: disp.id, clearPreset: false)
                 }
@@ -1205,22 +1362,39 @@ final class DisplayController: ObservableObject {
         }
     }
 
-    // MARK: - Sync & Sunset Timers
+    // MARK: - Sync, Ambient Sensor & Sunset Timers
     private func startTimers() {
         let pTimer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            guard let self, !self.screensAsleep, self.builtInAvailable, !self.isRampingBuiltIn,
+            guard let self, !self.screensAsleep, self.builtInAvailable, !self.isRampingBuiltIn, !self.isApplyingAmbient,
                   let bid = self.nativeBrightness.builtInDisplayID,
                   let cur = self.nativeBrightness.getBrightness(bid) else { return }
-            if abs(cur - self.lastObservedBuiltIn) > 0.008 {
+            let signedDelta = cur - self.lastObservedBuiltIn
+            let delta = abs(signedDelta)
+            if delta > 0.008 {
                 self.lastObservedBuiltIn = cur
                 let pct = Double((cur * 100.0).rounded())
                 self.builtInBrightness = pct
                 if cur > 0.02 {
                     self.savedBuiltInBrightness = cur
                     self.isBuiltInBlackout = false
-                    if self.syncToMac && !self.externalDisplays.isEmpty {
+                    if self.ambientAutoBrightness {
+                        // Treat distinct F1/F2 manual keypresses (>3.5%) as intentional learning & lockstep Sync
+                        if delta > 0.035, let lux = self.currentAmbientLux {
+                            let mult = self.circadianMultiplier()
+                            let unscaled = max(0.0, min(100.0, pct / max(0.5, mult)))
+                            self.ambientBuiltInCurve.learn(atLux: lux, targetBrightness: unscaled)
+                            self.saveAmbientCurves()
+                            self.ambientPauseUntil = Date().addingTimeInterval(3.0)
+                            if self.syncToMac && !self.externalDisplays.isEmpty {
+                                for (i, disp) in self.externalDisplays.enumerated() {
+                                    self.setExternalBrightness(pct, for: disp.id, showHUD: i == 0, propagate: false, learnAmbientBias: true)
+                                }
+                            }
+                        }
+                    } else if self.syncToMac && !self.externalDisplays.isEmpty {
+                        // Only show Sync HUD on noticeable manual brightness steps (>3.5%), staying silent on micro auto-drifts
                         for (i, disp) in self.externalDisplays.enumerated() {
-                            self.setExternalBrightness(pct, for: disp.id, showHUD: i == 0, propagate: false)
+                            self.setExternalBrightness(pct, for: disp.id, showHUD: i == 0 && delta > 0.035, propagate: false, learnAmbientBias: false)
                         }
                     }
                 } else {
@@ -1232,13 +1406,272 @@ final class DisplayController: ObservableObject {
         RunLoop.main.add(pTimer, forMode: .common)
         pollTimer = pTimer
 
+        let aTimer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            guard let self, !self.screensAsleep, self.ambientSensorAvailable else { return }
+            self.pollAmbientLight()
+        }
+        aTimer.tolerance = 0.3
+        RunLoop.main.add(aTimer, forMode: .common)
+        ambientTimer = aTimer
+
         let sTimer = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
             guard let self, !self.screensAsleep, self.sunsetAutoDim else { return }
-            self.applySunsetBrightness(showHUD: false)
+            if self.ambientAutoBrightness {
+                self.applyAmbientBrightness(forceImmediate: false, showHUD: false)
+            } else {
+                self.applySunsetBrightness(showHUD: false)
+            }
         }
         sTimer.tolerance = 30.0
         RunLoop.main.add(sTimer, forMode: .common)
         sunsetTimer = sTimer
+    }
+
+    // MARK: - Hardware Ambient Light Adaptive Engine (5-Point Curves + Asymmetric Ramp + Circadian Fusion)
+    private func loadAmbientCurves() {
+        if let data = UserDefaults.standard.data(forKey: "ambientExternalCurvesV2"),
+           let decoded = try? JSONDecoder().decode([String: AdaptiveLuxCurve].self, from: data) {
+            ambientExternalCurves = decoded
+        }
+        if let data = UserDefaults.standard.data(forKey: "ambientBuiltInCurveV2"),
+           let decoded = try? JSONDecoder().decode(AdaptiveLuxCurve.self, from: data) {
+            ambientBuiltInCurve = decoded
+        } else {
+            ambientBuiltInCurve = .defaultBuiltIn()
+        }
+        syncPublishedCurves()
+    }
+
+    private func saveAmbientCurves() {
+        if let data = try? JSONEncoder().encode(ambientExternalCurves) {
+            UserDefaults.standard.set(data, forKey: "ambientExternalCurvesV2")
+        }
+        if let data = try? JSONEncoder().encode(ambientBuiltInCurve) {
+            UserDefaults.standard.set(data, forKey: "ambientBuiltInCurveV2")
+        }
+        syncPublishedCurves()
+    }
+
+    private func syncPublishedCurves() {
+        let primaryExtName = activeAdvancedDisplay?.name ?? externalDisplays.first?.name
+        previewBuiltInCurve = ambientBuiltInCurve
+        if syncToMac && builtInAvailable && !isBuiltInBlackout {
+            previewExternalCurve = ambientBuiltInCurve
+        } else {
+            previewExternalCurve = primaryExtName.flatMap { ambientExternalCurves[$0] } ?? .defaultExternal()
+        }
+
+        let extCustom = ambientExternalCurves.values.contains { $0.isCustomized(comparedTo: .defaultExternal()) }
+        let builtInCustom = ambientBuiltInCurve.isCustomized(comparedTo: .defaultBuiltIn())
+        hasAmbientCurveCustomization = extCustom || builtInCustom
+    }
+
+    func resetAmbientCurves() {
+        haptic()
+        ambientExternalCurves.removeAll()
+        ambientBuiltInCurve = .defaultBuiltIn()
+        saveAmbientCurves()
+        if ambientAutoBrightness {
+            applyAmbientBrightness(forceImmediate: true, showHUD: false)
+        }
+        HUDWindow.shared.show(
+            icon: "sun.max.trianglebadge.exclamationmark",
+            title: L("hud.sensor.reset.title"),
+            progress: nil,
+            subtitle: L("hud.sensor.reset.subtitle")
+        )
+    }
+
+    /// Circadian softening multiplier applied when BOTH Sensor + Sunset are active.
+    /// Full clarity by day (1.00x); softly attenuates between 19:30 -> 23:00 down to 0.80x late at night.
+    var isCircadianSofteningActive: Bool {
+        ambientAutoBrightness && sunsetAutoDim && circadianMultiplier() < 0.99
+    }
+
+    private func circadianMultiplier() -> Double {
+        guard sunsetAutoDim else { return 1.0 }
+        let cal = Calendar.current
+        let now = Date()
+        let h = Double(cal.component(.hour, from: now)) + Double(cal.component(.minute, from: now)) / 60.0
+        if h >= 7.5 && h < 19.5 {
+            return 1.0
+        } else if h >= 19.5 && h < 23.0 {
+            let t = (h - 19.5) / 3.5
+            return 1.0 - 0.20 * t
+        } else if h >= 23.0 || h < 6.0 {
+            return 0.80
+        } else {
+            let t = (h - 6.0) / 1.5
+            return 0.80 + 0.20 * t
+        }
+    }
+
+    private func pollAmbientLight() {
+        let lidClosed = ambientSensor.isClamshellClosed()
+        if lidClosed != ambientLidClosed {
+            ambientLidClosed = lidClosed
+        }
+        guard !lidClosed, let rawLux = ambientSensor.readLux() else { return }
+
+        currentAmbientLux = rawLux
+        let rawLog = log10(max(0.0, rawLux) + 1.0)
+        if let prev = smoothedLogLux {
+            // Asymmetric optical response: brighten briskly (2-3s), dim calmly (6-10s) to ignore shadows
+            let alpha = rawLog > prev ? 0.45 : 0.14
+            smoothedLogLux = prev * (1.0 - alpha) + rawLog * alpha
+        } else {
+            smoothedLogLux = rawLog
+        }
+
+        guard ambientAutoBrightness, Date() >= ambientPauseUntil else { return }
+        applyAmbientBrightness(forceImmediate: false, showHUD: false)
+    }
+
+    private func applyAmbientBrightness(forceImmediate: Bool, showHUD: Bool) {
+        let lidClosed = ambientSensor.isClamshellClosed()
+        ambientLidClosed = lidClosed
+        if lidClosed {
+            if showHUD {
+                HUDWindow.shared.show(icon: "sensor.tag.radiowaves.forward", title: L("hud.sensor.on.title"), progress: nil, subtitle: L("hud.sensor.on.lid"))
+            }
+            return
+        }
+
+        if forceImmediate, let fresh = ambientSensor.readLux() {
+            currentAmbientLux = fresh
+            smoothedLogLux = log10(max(0.0, fresh) + 1.0)
+        }
+        guard let logLux = smoothedLogLux else { return }
+        let effectiveLux = max(0.0, pow(10.0, logLux) - 1.0)
+        let mult = circadianMultiplier()
+        let threshold: Double = forceImmediate ? 1.0 : 2.5
+
+        isApplyingAmbient = true
+        defer {
+            isApplyingAmbient = false
+            syncPublishedCurves()
+        }
+
+        var headlineTarget = (previewExternalCurve.evaluate(lux: effectiveLux) * mult).rounded()
+        var lowestExternalDesired: Double = 100.0
+
+        if syncToMac {
+            // Lockstep Sync mode: drive all displays with one unified perceptual target & step so numbers always match
+            let sharedCurve: AdaptiveLuxCurve
+            if builtInAvailable && !isBuiltInBlackout {
+                sharedCurve = ambientBuiltInCurve
+            } else if let first = externalDisplays.first {
+                sharedCurve = ambientExternalCurves[first.name] ?? .defaultExternal()
+            } else {
+                sharedCurve = ambientBuiltInCurve
+            }
+
+            let minFloor: Double = (builtInAvailable && !isBuiltInBlackout) ? 6.0 : 0.0
+            let desired = max(minFloor, min(100.0, (sharedCurve.evaluate(lux: effectiveLux) * mult).rounded()))
+            headlineTarget = desired
+            lowestExternalDesired = desired
+
+            let refCurrent = (builtInAvailable && !isBuiltInBlackout)
+                ? builtInBrightness
+                : (externalDisplays.first?.brightness ?? desired)
+
+            let anyOutOfSync = externalDisplays.contains { abs(desired - $0.brightness) >= threshold }
+                || (builtInAvailable && !isBuiltInBlackout && abs(desired - builtInBrightness) >= threshold)
+
+            if forceImmediate || anyOutOfSync {
+                let nextVal: Double
+                if forceImmediate {
+                    nextVal = desired
+                } else {
+                    let diff = desired - refCurrent
+                    if abs(diff) < threshold {
+                        nextVal = desired
+                    } else {
+                        let step: Double
+                        if diff > 0 {
+                            step = min(12.0, max(2.0, (diff * 0.65).rounded()))
+                        } else {
+                            step = max(-4.0, min(-1.0, (diff * 0.35).rounded()))
+                        }
+                        let candidate = refCurrent + step
+                        nextVal = diff > 0 ? min(desired, candidate) : max(desired, candidate)
+                    }
+                }
+                let finalVal = max(minFloor, min(100.0, nextVal))
+                for disp in externalDisplays {
+                    if abs(finalVal - disp.brightness) >= 1.0 || forceImmediate {
+                        setExternalBrightness(finalVal, for: disp.id, showHUD: false, propagate: false, clearPreset: false, learnAmbientBias: false)
+                    }
+                }
+                if builtInAvailable && !isBuiltInBlackout && (abs(finalVal - builtInBrightness) >= 1.0 || forceImmediate) {
+                    animateBuiltIn(to: Float(finalVal / 100.0))
+                }
+            }
+        } else {
+            // Independent per-display curves when Sync is OFF
+            for (i, disp) in externalDisplays.enumerated() {
+                let curve = ambientExternalCurves[disp.name] ?? .defaultExternal()
+                let desired = max(0.0, min(100.0, (curve.evaluate(lux: effectiveLux) * mult).rounded()))
+                if i == 0 { headlineTarget = desired }
+                lowestExternalDesired = min(lowestExternalDesired, desired)
+
+                if abs(desired - disp.brightness) >= threshold {
+                    let nextVal: Double
+                    if forceImmediate {
+                        nextVal = desired
+                    } else {
+                        let diff = desired - disp.brightness
+                        // Asymmetric ramp step: brighten up to +12%/tick, dim gently at -4%/tick
+                        let step: Double
+                        if diff > 0 {
+                            step = min(12.0, max(2.0, (diff * 0.65).rounded()))
+                        } else {
+                            step = max(-4.0, min(-1.0, (diff * 0.35).rounded()))
+                        }
+                        let candidate = disp.brightness + step
+                        nextVal = max(0.0, min(100.0, diff > 0 ? min(desired, candidate) : max(desired, candidate)))
+                    }
+                    setExternalBrightness(nextVal, for: disp.id, showHUD: false, propagate: false, clearPreset: false, learnAmbientBias: false)
+                }
+            }
+
+            // Built-in MacBook uses its own calibrated curve (and never wakes from Blackout!)
+            if builtInAvailable && !isBuiltInBlackout {
+                let desiredBuiltIn = max(6.0, min(100.0, (ambientBuiltInCurve.evaluate(lux: effectiveLux) * mult).rounded()))
+                if externalDisplays.isEmpty { headlineTarget = desiredBuiltIn }
+                if abs(desiredBuiltIn - builtInBrightness) >= threshold {
+                    animateBuiltIn(to: Float(desiredBuiltIn / 100.0))
+                }
+            }
+        }
+
+        // Pitch-dark automatic Night Dimmer relay (< 5 lx): gently adds software veil below hardware floor,
+        // and clears automatically once the room brightens above 8 lx.
+        let canManageDimmer = extraDimOwnedBySensor || extraDim < 0.01
+        if canManageDimmer {
+            if effectiveLux < 5.0 && (externalDisplays.isEmpty ? builtInBrightness <= 24.0 : lowestExternalDesired <= 24.0) {
+                let darkness = max(0.0, min(1.0, (5.0 - effectiveLux) / 5.0))
+                let targetDim = (darkness * (sunsetAutoDim ? 0.28 : 0.20) * 100.0).rounded() / 100.0
+                if abs(targetDim - extraDim) >= 0.02 {
+                    extraDimOwnedBySensor = true
+                    extraDim = targetDim
+                    applyExtraDimOverlays()
+                }
+            } else if effectiveLux > 8.0 && extraDimOwnedBySensor {
+                extraDimOwnedBySensor = false
+                extraDim = 0.0
+                applyExtraDimOverlays()
+            }
+        }
+
+        if showHUD {
+            HUDWindow.shared.show(
+                icon: "sun.max.fill",
+                title: L("hud.sensor.on.title"),
+                progress: headlineTarget / 100.0,
+                subtitle: L("hud.sensor.on.subtitle", Int(effectiveLux.rounded()), Int(headlineTarget))
+            )
+        }
     }
 
     private func currentSunsetTarget() -> Double {
