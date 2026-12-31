@@ -118,7 +118,7 @@ final class AmbientLightSensor {
     private typealias CreateClientFn = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
     private typealias SetMatchingFn = @convention(c) (CFTypeRef, CFDictionary) -> Void
     private typealias CopyServicesFn = @convention(c) (CFTypeRef) -> Unmanaged<CFArray>?
-    private typealias CopyEventFn = @convention(c) (CFTypeRef, Int64, Int32, Int64) -> Unmanaged<CFTypeRef>?
+    private typealias CopyEventFn = @convention(c) (CFTypeRef, Int64, UnsafeRawPointer?, Int64) -> Unmanaged<CFTypeRef>?
     private typealias GetFloatValueFn = @convention(c) (CFTypeRef, UInt32) -> Double
 
     private enum Backend {
@@ -212,8 +212,8 @@ final class AmbientLightSensor {
     }
 
     /// Reads current ambient illuminance in Lux (returns nil if sensor unavailable or lid closed).
-    func readLux() -> Double? {
-        if isClamshellClosed() { return nil }
+    func readLux(skipClamshellCheck: Bool = false) -> Double? {
+        if !skipClamshellCheck && isClamshellClosed() { return nil }
 
         switch backend {
         case .appleSiliconIOHID(let client):
@@ -222,7 +222,7 @@ final class AmbientLightSensor {
             let services = servicesUnmanaged.takeRetainedValue() as [AnyObject]
             for svc in services {
                 // kIOHIDEventTypeAmbientLightSensor = 12; field 0xC0000 = calibrated Lux
-                if let evtUnmanaged = copyEventFn(svc as CFTypeRef, 12, 0, 0) {
+                if let evtUnmanaged = copyEventFn(svc as CFTypeRef, 12, nil, 0) {
                     let evt = evtUnmanaged.takeRetainedValue()
                     let lux = getFloatValueFn(evt, 0xC0000)
                     if lux.isFinite && lux >= 0 {

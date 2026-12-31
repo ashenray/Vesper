@@ -25,7 +25,7 @@ using WinForms = System.Windows.Forms;
 [assembly: AssemblyTitle("Vesper")]
 [assembly: AssemblyDescription("Native Display Controller for Windows")]
 [assembly: AssemblyProduct("Vesper")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 
 namespace VesperWindows
 {
@@ -455,6 +455,31 @@ namespace VesperWindows
         [DllImport("user32.dll")]
         public static extern bool SetProcessDPIAware();
 
+        public const uint SWP_NOZORDER = 0x0004;
+        public const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("shcore.dll")]
+        public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        public static void GetMonitorDpiScale(IntPtr hMonitor, out double scaleX, out double scaleY)
+        {
+            scaleX = 1.0;
+            scaleY = 1.0;
+            try
+            {
+                uint dx, dy;
+                if (GetDpiForMonitor(hMonitor, 0, out dx, out dy) == 0 && dx > 0 && dy > 0)
+                {
+                    scaleX = dx / 96.0;
+                    scaleY = dy / 96.0;
+                }
+            }
+            catch { }
+        }
+
         public static void EnablePerMonitorDpi()
         {
             try
@@ -555,12 +580,27 @@ namespace VesperWindows
         }
     }
 
+    internal sealed class CachedMonitorSnapshot
+    {
+        public string Name;
+        public bool HasProbedCaps;
+        public bool HasMccsModelName;
+        public bool SupportsContrast;
+        public List<InputSourceItem> Inputs;
+        public int Brightness;
+        public bool IsDdc;
+    }
+
     internal sealed class ExternalMonitor : IDisposable
     {
         public string Key;
         public string Name;
         public NativeWin32.RECT Bounds;
+        public double DpiScaleX;
+        public double DpiScaleY;
         public bool IsDdc;
+        public bool HasProbedCaps;
+        public bool HasMccsModelName;
         public IntPtr PhysicalHandle;
         public NativeWin32.PHYSICAL_MONITOR[] RawArray;
         public int Brightness;
@@ -575,6 +615,8 @@ namespace VesperWindows
         {
             Key = "";
             Name = Loc.Get("display.external.default");
+            DpiScaleX = 1.0;
+            DpiScaleY = 1.0;
             Brightness = 75;
             BrightnessMax = 100;
             Contrast = 70;
@@ -673,19 +715,8 @@ namespace VesperWindows
     {
         private readonly Dictionary<string, Window> _windows = new Dictionary<string, Window>();
 
-        public void SetDim(string key, NativeWin32.RECT bounds, double opacity)
+        private Window GetOrCreateWindow(string key)
         {
-            double clamped = Math.Max(0.0, Math.Min(0.80, opacity));
-            if (clamped < 0.01)
-            {
-                Window existing;
-                if (_windows.TryGetValue(key, out existing))
-                {
-                    existing.Hide();
-                }
-                return;
-            }
-
             Window win;
             if (!_windows.TryGetValue(key, out win))
             {
@@ -705,23 +736,69 @@ namespace VesperWindows
                 };
                 _windows[key] = win;
             }
+            return win;
+        }
 
+        public void SetDim(string key, NativeWin32.RECT bounds, double dpiScaleX, double dpiScaleY, double opacity)
+        {
+            double clamped = Math.Max(0.0, Math.Min(0.80, opacity));
+            if (clamped < 0.01)
+            {
+                Window existing;
+                if (_windows.TryGetValue(key, out existing))
+                {
+                    existing.Hide();
+                }
+                return;
+            }
+
+            Window win = GetOrCreateWindow(key);
             win.Opacity = clamped;
             if (!win.IsVisible) win.Show();
 
-            // Convert physical pixel RECT to WPF DIPs cleanly
-            double dpiX = 1.0;
-            double dpiY = 1.0;
+            double scaleX = dpiScaleX > 0.1 ? dpiScaleX : 1.0;
+            double scaleY = dpiScaleY > 0.1 ? dpiScaleY : 1.0;
             PresentationSource src = PresentationSource.FromVisual(win);
-            if (src != null && src.CompositionTarget != null)
+            if (dpiScaleX <= 0.1 && src != null && src.CompositionTarget != null && src.CompositionTarget.TransformFromDevice.M11 > 0)
             {
-                dpiX = src.CompositionTarget.TransformFromDevice.M11;
-                dpiY = src.CompositionTarget.TransformFromDevice.M22;
+                scaleX = 1.0 / src.CompositionTarget.TransformFromDevice.M11;
+                scaleY = 1.0 / src.CompositionTarget.TransformFromDevice.M22;
             }
-            win.Left = bounds.Left * dpiX;
-            win.Top = bounds.Top * dpiY;
-            win.Width = Math.Max(1, (bounds.Right - bounds.Left) * dpiX);
-            win.Height = Math.Max(1, (bounds.Bottom - bounds.Top) * dpiY);
+
+            int physW = Math.Max(1, bounds.Right - bounds.Left);
+            int physH = Math.Max(1, bounds.Bottom - bounds.Top);
+            win.Left = bounds.Left / scaleX;
+            win.Top = bounds.Top / scaleY;
+            win.Width = Math.Max(1.0, physW / scaleX);
+            win.Height = Math.Max(1.0, physH / scaleY);
+
+            IntPtr hwnd = new WindowInteropHelper(win).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                NativeWin32.SetWindowPos(hwnd, IntPtr.Zero, bounds.Left, bounds.Top, physW, physH, NativeWin32.SWP_NOZORDER | NativeWin32.SWP_NOACTIVATE);
+            }
+        }
+
+        public void SetDimDip(string key, Rect dipBounds, double opacity)
+        {
+            double clamped = Math.Max(0.0, Math.Min(0.80, opacity));
+            if (clamped < 0.01)
+            {
+                Window existing;
+                if (_windows.TryGetValue(key, out existing))
+                {
+                    existing.Hide();
+                }
+                return;
+            }
+
+            Window win = GetOrCreateWindow(key);
+            win.Opacity = clamped;
+            win.Left = dipBounds.Left;
+            win.Top = dipBounds.Top;
+            win.Width = Math.Max(1.0, dipBounds.Width);
+            win.Height = Math.Max(1.0, dipBounds.Height);
+            if (!win.IsVisible) win.Show();
         }
 
         public void Prune(HashSet<string> activeKeys)
@@ -1052,13 +1129,42 @@ namespace VesperWindows
         private readonly DispatcherTimer _updateStatusClearTimer = new DispatcherTimer();
         private readonly Dispatcher _uiDispatcher;
 
+        private const double DdcPerceptualGamma = 1.85;
+
+        public static uint DdcRawFromPerceptual(int pct, uint maxVal)
+        {
+            double clamped = Math.Max(0.0, Math.Min(100.0, (double)pct));
+            double linear = Math.Pow(clamped / 100.0, DdcPerceptualGamma);
+            uint safeMax = maxVal > 0 ? maxVal : 1u;
+            return (uint)Math.Round(linear * safeMax, MidpointRounding.AwayFromZero);
+        }
+
+        public static int PerceptualFromDdcRaw(uint raw, uint maxVal)
+        {
+            uint safeMax = maxVal > 0 ? maxVal : 1u;
+            double linear = Math.Max(0.0, Math.Min(1.0, (double)raw / (double)safeMax));
+            return (int)Math.Round(Math.Pow(linear, 1.0 / DdcPerceptualGamma) * 100.0, MidpointRounding.AwayFromZero);
+        }
+
         private readonly DimmerOverlayManager _dimmer = new DimmerOverlayManager();
         private readonly HudToastWindow _hud = new HudToastWindow();
         private readonly DispatcherTimer _sunsetTimer = new DispatcherTimer();
         private readonly DispatcherTimer _pollTimer = new DispatcherTimer();
         private readonly Dictionary<string, DispatcherTimer> _ddcTimers = new Dictionary<string, DispatcherTimer>();
+        private readonly Dictionary<string, CachedMonitorSnapshot> _probedCache = new Dictionary<string, CachedMonitorSnapshot>();
+        private readonly Dictionary<string, int> _brightnessWriteGen = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> _contrastWriteGen = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> _inputWriteGen = new Dictionary<string, int>();
         private readonly object _ddcLock = new object();
         private int _lastObservedBuiltIn = -1;
+        private int _builtInWriteGen;
+        private int _refreshGeneration;
+        private bool _builtInPollInFlight;
+        private bool _isDisposed;
+        private NativeWin32.RECT _builtInBounds;
+        private double _builtInDpiScaleX = 1.0;
+        private double _builtInDpiScaleY = 1.0;
+        private bool _hasBuiltInBounds;
 
         public event Action StateChanged;
 
@@ -1067,7 +1173,10 @@ namespace VesperWindows
             _uiDispatcher = Dispatcher.CurrentDispatcher;
             Theme = SystemTheme.ReadCurrent();
             LoadPrefs();
-            RefreshDisplays(true);
+            RefreshDisplays(true, delegate
+            {
+                if (SunsetEnabled) ApplySunset(false);
+            });
 
             _sunsetTimer.Interval = TimeSpan.FromMinutes(5);
             _sunsetTimer.Tick += delegate { if (SunsetEnabled) ApplySunset(false); };
@@ -1076,8 +1185,6 @@ namespace VesperWindows
             _pollTimer.Interval = TimeSpan.FromMilliseconds(500);
             _pollTimer.Tick += PollBuiltInBrightness;
             _pollTimer.Start();
-
-            if (SunsetEnabled) ApplySunset(false);
 
             _updateStatusClearTimer.Interval = TimeSpan.FromSeconds(4.5);
             _updateStatusClearTimer.Tick += delegate
@@ -1255,121 +1362,270 @@ namespace VesperWindows
 
         public void RefreshDisplays(bool probeCapabilities)
         {
-            lock (_ddcLock)
+            RefreshDisplays(probeCapabilities, null);
+        }
+
+        public void RefreshDisplays(bool probeCapabilities, Action onCompleted)
+        {
+            int gen = ++_refreshGeneration;
+
+            Dictionary<string, CachedMonitorSnapshot> prevSnapshots = new Dictionary<string, CachedMonitorSnapshot>();
+            foreach (KeyValuePair<string, CachedMonitorSnapshot> kv in _probedCache)
             {
-                foreach (ExternalMonitor old in ExternalMonitors) old.Dispose();
-                ExternalMonitors.Clear();
+                CachedMonitorSnapshot copy = new CachedMonitorSnapshot();
+                copy.Name = kv.Value.Name;
+                copy.HasProbedCaps = kv.Value.HasProbedCaps;
+                copy.HasMccsModelName = kv.Value.HasMccsModelName;
+                copy.SupportsContrast = kv.Value.SupportsContrast;
+                copy.Inputs = kv.Value.Inputs != null ? new List<InputSourceItem>(kv.Value.Inputs) : null;
+                copy.Brightness = kv.Value.Brightness;
+                copy.IsDdc = kv.Value.IsDdc;
+                prevSnapshots[kv.Key] = copy;
+            }
+            foreach (ExternalMonitor cur in ExternalMonitors)
+            {
+                CachedMonitorSnapshot snap;
+                if (!prevSnapshots.TryGetValue(cur.Key, out snap))
+                {
+                    snap = new CachedMonitorSnapshot();
+                    prevSnapshots[cur.Key] = snap;
+                }
+                snap.Name = cur.Name;
+                snap.HasProbedCaps = cur.HasProbedCaps;
+                snap.HasMccsModelName = cur.HasMccsModelName;
+                snap.SupportsContrast = cur.SupportsContrast;
+                snap.Inputs = cur.Inputs != null ? new List<InputSourceItem>(cur.Inputs) : null;
+                snap.Brightness = cur.Brightness;
+                snap.IsDdc = cur.IsDdc;
             }
 
-            int biVal;
-            BuiltInAvailable = WmiDisplayHelper.TryGetBuiltInBrightness(out biVal);
-            if (BuiltInAvailable)
+            Dictionary<string, int> brGenSnap = new Dictionary<string, int>(_brightnessWriteGen);
+            Dictionary<string, int> ctGenSnap = new Dictionary<string, int>(_contrastWriteGen);
+            Dictionary<string, int> inGenSnap = new Dictionary<string, int>(_inputWriteGen);
+            int biGenSnap = _builtInWriteGen;
+
+            ThreadPool.QueueUserWorkItem(delegate
             {
-                BuiltInBrightness = biVal;
-                _lastObservedBuiltIn = biVal;
-                if (biVal > 2)
+                int biVal;
+                bool biAvailable = WmiDisplayHelper.TryGetBuiltInBrightness(out biVal);
+                List<string> wmiNames = WmiDisplayHelper.GetWmiMonitorNames();
+                List<ExternalMonitor> discovered = new List<ExternalMonitor>();
+                NativeWin32.RECT internalBounds = new NativeWin32.RECT();
+                double internalScaleX = 1.0;
+                double internalScaleY = 1.0;
+                bool foundInternalBounds = false;
+                int monitorIdx = 0;
+
+                NativeWin32.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr hMon, IntPtr hdc, ref NativeWin32.RECT rect, IntPtr data)
                 {
-                    SavedBuiltInBrightness = biVal;
-                    IsBuiltInBlackout = false;
-                }
-                else
-                {
-                    IsBuiltInBlackout = true;
-                }
-            }
+                    NativeWin32.MONITORINFOEX mi = new NativeWin32.MONITORINFOEX();
+                    mi.cbSize = Marshal.SizeOf(typeof(NativeWin32.MONITORINFOEX));
+                    if (!NativeWin32.GetMonitorInfo(hMon, ref mi)) return true;
 
-            List<string> wmiNames = WmiDisplayHelper.GetWmiMonitorNames();
-            int monitorIdx = 0;
+                    double dpiScaleX, dpiScaleY;
+                    NativeWin32.GetMonitorDpiScale(hMon, out dpiScaleX, out dpiScaleY);
 
-            NativeWin32.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr hMon, IntPtr hdc, ref NativeWin32.RECT rect, IntPtr data)
-            {
-                NativeWin32.MONITORINFOEX mi = new NativeWin32.MONITORINFOEX();
-                mi.cbSize = Marshal.SizeOf(typeof(NativeWin32.MONITORINFOEX));
-                if (!NativeWin32.GetMonitorInfo(hMon, ref mi)) return true;
+                    string devName = mi.szDevice ?? ("DISPLAY" + monitorIdx);
+                    string friendly = ResolveFriendlyName(devName, wmiNames, monitorIdx);
+                    monitorIdx++;
 
-                string devName = mi.szDevice ?? ("DISPLAY" + monitorIdx);
-                string friendly = ResolveFriendlyName(devName, wmiNames, monitorIdx);
-                monitorIdx++;
-
-                uint physCount;
-                if (NativeWin32.GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out physCount) && physCount > 0)
-                {
-                    NativeWin32.PHYSICAL_MONITOR[] arr = new NativeWin32.PHYSICAL_MONITOR[physCount];
-                    if (NativeWin32.GetPhysicalMonitorsFromHMONITOR(hMon, physCount, arr))
+                    uint physCount;
+                    if (NativeWin32.GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out physCount) && physCount > 0)
                     {
-                        IntPtr handle = arr[0].hPhysicalMonitor;
-                        int vct;
-                        uint curBr, maxBr;
-                        bool ddcOk = NativeWin32.GetVCPFeatureAndVCPFeatureReply(handle, 0x10, out vct, out curBr, out maxBr) && maxBr > 0;
-
-                        // If this is the laptop built-in panel (no DDC and WMI built-in exists and it's the only non-DDC internal panel), skip duplicating it as external
-                        if (!ddcOk && BuiltInAvailable && IsLikelyInternalPanel(devName, arr[0].szPhysicalMonitorDescription))
+                        NativeWin32.PHYSICAL_MONITOR[] arr = new NativeWin32.PHYSICAL_MONITOR[physCount];
+                        if (NativeWin32.GetPhysicalMonitorsFromHMONITOR(hMon, physCount, arr))
                         {
-                            try { NativeWin32.DestroyPhysicalMonitors(physCount, arr); } catch { }
+                            IntPtr handle = arr[0].hPhysicalMonitor;
+                            int vct;
+                            uint curBr, maxBr;
+                            bool ddcOk = NativeWin32.GetVCPFeatureAndVCPFeatureReply(handle, 0x10, out vct, out curBr, out maxBr) && maxBr > 0;
+
+                            // If this is the laptop built-in panel (no DDC and WMI built-in exists), record its bounds and skip duplicating as external
+                            if (!ddcOk && biAvailable && IsLikelyInternalPanel(devName, arr[0].szPhysicalMonitorDescription))
+                            {
+                                internalBounds = mi.rcMonitor;
+                                internalScaleX = dpiScaleX;
+                                internalScaleY = dpiScaleY;
+                                foundInternalBounds = true;
+                                try { NativeWin32.DestroyPhysicalMonitors(physCount, arr); } catch { }
+                                return true;
+                            }
+
+                            CachedMonitorSnapshot prev;
+                            prevSnapshots.TryGetValue(devName, out prev);
+
+                            ExternalMonitor em = new ExternalMonitor();
+                            em.Key = devName;
+                            em.Bounds = mi.rcMonitor;
+                            em.DpiScaleX = dpiScaleX;
+                            em.DpiScaleY = dpiScaleY;
+                            em.RawArray = arr;
+                            em.PhysicalHandle = handle;
+                            em.Name = friendly;
+
+                            if (ddcOk)
+                            {
+                                em.IsDdc = true;
+                                em.BrightnessMax = maxBr;
+                                em.Brightness = PerceptualFromDdcRaw(curBr, maxBr);
+
+                                uint curCt, maxCt;
+                                if (NativeWin32.GetVCPFeatureAndVCPFeatureReply(handle, 0x12, out vct, out curCt, out maxCt) && maxCt > 0)
+                                {
+                                    em.SupportsContrast = true;
+                                    em.ContrastMax = maxCt;
+                                    em.Contrast = (int)Math.Round(curCt * 100.0 / maxCt);
+                                }
+                                else if (prev != null && prev.IsDdc && prev.HasProbedCaps)
+                                {
+                                    em.SupportsContrast = prev.SupportsContrast;
+                                }
+
+                                uint curIn, maxIn;
+                                if (NativeWin32.GetVCPFeatureAndVCPFeatureReply(handle, 0x60, out vct, out curIn, out maxIn))
+                                {
+                                    em.ActiveInput = curIn & 0xFF;
+                                }
+
+                                if (probeCapabilities || prev == null || !prev.HasProbedCaps)
+                                {
+                                    ProbeCapabilities(em);
+                                    em.HasProbedCaps = true;
+                                }
+                                else
+                                {
+                                    em.HasProbedCaps = prev.HasProbedCaps;
+                                    if (prev.HasMccsModelName && !string.IsNullOrEmpty(prev.Name))
+                                    {
+                                        em.Name = prev.Name;
+                                        em.HasMccsModelName = true;
+                                    }
+                                    if (prev.Inputs != null && prev.Inputs.Count > 0)
+                                    {
+                                        em.Inputs = new List<InputSourceItem>(prev.Inputs);
+                                    }
+                                }
+                                if (em.Inputs.Count == 0) em.Inputs = InputSourceItem.FallbackDefaults();
+                            }
+                            else
+                            {
+                                em.IsDdc = false;
+                                // Preserve user's software-fallback brightness across routine refreshes
+                                em.Brightness = (prev != null && !prev.IsDdc) ? prev.Brightness : 100;
+                            }
+
+                            discovered.Add(em);
                             return true;
                         }
+                    }
+                    return true;
+                }, IntPtr.Zero);
 
-                        ExternalMonitor em = new ExternalMonitor();
-                        em.Key = devName;
-                        em.Bounds = mi.rcMonitor;
-                        em.RawArray = arr;
-                        em.PhysicalHandle = handle;
-                        em.Name = friendly;
+                _uiDispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (_isDisposed || gen != _refreshGeneration)
+                    {
+                        foreach (ExternalMonitor stale in discovered) stale.Dispose();
+                        return;
+                    }
 
-                        if (ddcOk)
+                    lock (_ddcLock)
+                    {
+                        Dictionary<string, ExternalMonitor> oldByKey = new Dictionary<string, ExternalMonitor>();
+                        foreach (ExternalMonitor old in ExternalMonitors) oldByKey[old.Key] = old;
+
+                        foreach (ExternalMonitor em in discovered)
                         {
-                            em.IsDdc = true;
-                            em.BrightnessMax = maxBr;
-                            em.Brightness = (int)Math.Round(curBr * 100.0 / maxBr);
-
-                            uint curCt, maxCt;
-                            if (NativeWin32.GetVCPFeatureAndVCPFeatureReply(handle, 0x12, out vct, out curCt, out maxCt) && maxCt > 0)
+                            ExternalMonitor existing;
+                            if (oldByKey.TryGetValue(em.Key, out existing))
                             {
-                                em.SupportsContrast = true;
-                                em.ContrastMax = maxCt;
-                                em.Contrast = (int)Math.Round(curCt * 100.0 / maxCt);
-                            }
+                                int prevBrGen = 0, curBrGen = 0;
+                                brGenSnap.TryGetValue(em.Key, out prevBrGen);
+                                _brightnessWriteGen.TryGetValue(em.Key, out curBrGen);
+                                if (curBrGen != prevBrGen)
+                                {
+                                    em.Brightness = existing.Brightness;
+                                }
 
-                            uint curIn, maxIn;
-                            if (NativeWin32.GetVCPFeatureAndVCPFeatureReply(handle, 0x60, out vct, out curIn, out maxIn))
-                            {
-                                em.ActiveInput = curIn & 0xFF;
-                            }
+                                int prevCtGen = 0, curCtGen = 0;
+                                ctGenSnap.TryGetValue(em.Key, out prevCtGen);
+                                _contrastWriteGen.TryGetValue(em.Key, out curCtGen);
+                                if (curCtGen != prevCtGen)
+                                {
+                                    em.Contrast = existing.Contrast;
+                                }
 
-                            if (probeCapabilities)
-                            {
-                                ProbeCapabilities(em);
+                                int prevInGen = 0, curInGen = 0;
+                                inGenSnap.TryGetValue(em.Key, out prevInGen);
+                                _inputWriteGen.TryGetValue(em.Key, out curInGen);
+                                if (curInGen != prevInGen)
+                                {
+                                    em.ActiveInput = existing.ActiveInput;
+                                }
                             }
-                            if (em.Inputs.Count == 0) em.Inputs = InputSourceItem.FallbackDefaults();
+                        }
+
+                        foreach (ExternalMonitor old in ExternalMonitors) old.Dispose();
+                        ExternalMonitors.Clear();
+                        ExternalMonitors.AddRange(discovered);
+                    }
+
+                    foreach (ExternalMonitor em in ExternalMonitors)
+                    {
+                        CachedMonitorSnapshot snap = new CachedMonitorSnapshot();
+                        snap.Name = em.Name;
+                        snap.HasProbedCaps = em.HasProbedCaps;
+                        snap.HasMccsModelName = em.HasMccsModelName;
+                        snap.SupportsContrast = em.SupportsContrast;
+                        snap.Inputs = new List<InputSourceItem>(em.Inputs);
+                        snap.Brightness = em.Brightness;
+                        snap.IsDdc = em.IsDdc;
+                        _probedCache[em.Key] = snap;
+                    }
+
+                    _hasBuiltInBounds = foundInternalBounds;
+                    if (foundInternalBounds)
+                    {
+                        _builtInBounds = internalBounds;
+                        _builtInDpiScaleX = internalScaleX;
+                        _builtInDpiScaleY = internalScaleY;
+                    }
+
+                    BuiltInAvailable = biAvailable;
+                    if (BuiltInAvailable && _builtInWriteGen == biGenSnap)
+                    {
+                        BuiltInBrightness = biVal;
+                        _lastObservedBuiltIn = biVal;
+                        if (biVal > 2)
+                        {
+                            SavedBuiltInBrightness = biVal;
+                            IsBuiltInBlackout = false;
                         }
                         else
                         {
-                            em.IsDdc = false;
-                            em.Brightness = 100;
+                            IsBuiltInBlackout = true;
                         }
-
-                        ExternalMonitors.Add(em);
-                        return true;
                     }
-                }
-                return true;
-            }, IntPtr.Zero);
 
-            if (BuiltInAvailable && ExternalMonitors.Count == 0 && IsBuiltInBlackout)
-            {
-                IsBuiltInBlackout = false;
-                int safe = Math.Max(35, SavedBuiltInBrightness);
-                WmiDisplayHelper.SetBuiltInBrightness(safe);
-                BuiltInBrightness = safe;
-            }
+                    if (BuiltInAvailable && ExternalMonitors.Count == 0 && IsBuiltInBlackout)
+                    {
+                        IsBuiltInBlackout = false;
+                        int safe = Math.Max(35, SavedBuiltInBrightness);
+                        WmiDisplayHelper.SetBuiltInBrightness(safe);
+                        BuiltInBrightness = safe;
+                        _lastObservedBuiltIn = safe;
+                    }
 
-            if (string.IsNullOrEmpty(SelectedAdvancedKey) || FindMonitor(SelectedAdvancedKey) == null)
-            {
-                SelectedAdvancedKey = ExternalMonitors.Count > 0 ? ExternalMonitors[0].Key : null;
-            }
+                    if (string.IsNullOrEmpty(SelectedAdvancedKey) || FindMonitor(SelectedAdvancedKey) == null)
+                    {
+                        SelectedAdvancedKey = ExternalMonitors.Count > 0 ? ExternalMonitors[0].Key : null;
+                    }
 
-            ApplyDimOverlays();
-            Notify();
+                    ApplyDimOverlays();
+                    Notify();
+                    if (onCompleted != null) onCompleted();
+                }));
+            });
         }
 
         private static bool IsLikelyInternalPanel(string deviceName, string desc)
@@ -1423,6 +1679,7 @@ namespace VesperWindows
                     if (!string.IsNullOrEmpty(model) && (em.Name.StartsWith(Loc.Get("display.external.default")) || em.Name.Contains("Generic")))
                     {
                         em.Name = model;
+                        em.HasMccsModelName = true;
                     }
                 }
 
@@ -1456,16 +1713,30 @@ namespace VesperWindows
 
         public void SetExternalBrightness(string key, int pct, bool showHud, bool propagate)
         {
+            SetExternalBrightness(key, pct, showHud, propagate, true);
+        }
+
+        public void SetExternalBrightness(string key, int pct, bool showHud, bool propagate, bool clearPreset)
+        {
             ExternalMonitor em = FindMonitor(key);
             if (em == null) return;
             int clamped = Math.Max(0, Math.Min(100, pct));
             em.Brightness = clamped;
-            ActivePresetId = null;
+            int prevGen = 0;
+            _brightnessWriteGen.TryGetValue(key, out prevGen);
+            _brightnessWriteGen[key] = prevGen + 1;
+            if (clearPreset) ActivePresetId = null;
+
+            CachedMonitorSnapshot snap;
+            if (_probedCache.TryGetValue(key, out snap))
+            {
+                snap.Brightness = clamped;
+            }
 
             if (em.IsDdc)
             {
-                uint raw = (uint)Math.Round(clamped * em.BrightnessMax / 100.0);
-                ScheduleDdcWrite("br:" + key, em.PhysicalHandle, 0x10, raw);
+                uint raw = DdcRawFromPerceptual(clamped, em.BrightnessMax);
+                ScheduleDdcWrite("br:" + key, key, 0x10, raw);
             }
             else
             {
@@ -1476,11 +1747,12 @@ namespace VesperWindows
             {
                 foreach (ExternalMonitor other in ExternalMonitors)
                 {
-                    if (other.Key != key) SetExternalBrightness(other.Key, clamped, false, false);
+                    if (other.Key != key) SetExternalBrightness(other.Key, clamped, false, false, false);
                 }
                 if (BuiltInAvailable && !IsBuiltInBlackout)
                 {
                     int safeBi = Math.Max(6, clamped);
+                    _builtInWriteGen++;
                     BuiltInBrightness = safeBi;
                     _lastObservedBuiltIn = safeBi;
                     SavedBuiltInBrightness = safeBi;
@@ -1497,13 +1769,21 @@ namespace VesperWindows
 
         public void SetExternalContrast(string key, int pct)
         {
+            SetExternalContrast(key, pct, true);
+        }
+
+        public void SetExternalContrast(string key, int pct, bool clearPreset)
+        {
             ExternalMonitor em = FindMonitor(key);
             if (em == null || !em.IsDdc) return;
             int clamped = Math.Max(0, Math.Min(100, pct));
             em.Contrast = clamped;
-            ActivePresetId = null;
+            int prevGen = 0;
+            _contrastWriteGen.TryGetValue(key, out prevGen);
+            _contrastWriteGen[key] = prevGen + 1;
+            if (clearPreset) ActivePresetId = null;
             uint raw = (uint)Math.Round(clamped * em.ContrastMax / 100.0);
-            ScheduleDdcWrite("ct:" + key, em.PhysicalHandle, 0x12, raw);
+            ScheduleDdcWrite("ct:" + key, key, 0x12, raw);
         }
 
         public void SetInputSource(string key, InputSourceItem src)
@@ -1511,25 +1791,51 @@ namespace VesperWindows
             ExternalMonitor em = FindMonitor(key);
             if (em == null || !em.IsDdc) return;
             em.ActiveInput = src.Code;
-            NativeWin32.SetVCPFeature(em.PhysicalHandle, 0x60, src.Code);
+            int prevGen = 0;
+            _inputWriteGen.TryGetValue(key, out prevGen);
+            _inputWriteGen[key] = prevGen + 1;
+            uint code = src.Code;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                lock (_ddcLock)
+                {
+                    ExternalMonitor live = FindMonitor(key);
+                    if (live != null && live.IsDdc && live.PhysicalHandle != IntPtr.Zero)
+                    {
+                        try { NativeWin32.SetVCPFeature(live.PhysicalHandle, 0x60, code); } catch { }
+                    }
+                }
+            });
             _hud.ShowToast(Theme, Loc.Get("hud.input.title"), src.Label, null);
             Notify();
         }
 
         public void SetExtraDim(double dim)
         {
+            SetExtraDim(dim, true);
+        }
+
+        public void SetExtraDim(double dim, bool clearPreset)
+        {
             ExtraDim = Math.Max(0.0, Math.Min(0.55, dim));
-            ActivePresetId = null;
+            if (clearPreset) ActivePresetId = null;
             ApplyDimOverlays();
         }
 
         public void SetBuiltInBrightness(int pct, bool propagate)
         {
+            SetBuiltInBrightness(pct, propagate, true);
+        }
+
+        public void SetBuiltInBrightness(int pct, bool propagate, bool clearPreset)
+        {
             if (!BuiltInAvailable) return;
             int minFloor = CanBlackoutBuiltIn ? 0 : 5;
             int clamped = Math.Max(minFloor, Math.Min(100, pct));
+            _builtInWriteGen++;
             BuiltInBrightness = clamped;
             _lastObservedBuiltIn = clamped;
+            if (clearPreset) ActivePresetId = null;
             if (clamped > 2)
             {
                 SavedBuiltInBrightness = clamped;
@@ -1545,7 +1851,7 @@ namespace VesperWindows
             {
                 foreach (ExternalMonitor em in ExternalMonitors)
                 {
-                    SetExternalBrightness(em.Key, clamped, false, false);
+                    SetExternalBrightness(em.Key, clamped, false, false, false);
                 }
             }
         }
@@ -1553,6 +1859,7 @@ namespace VesperWindows
         public void ToggleBuiltInBlackout()
         {
             if (!CanBlackoutBuiltIn) return;
+            _builtInWriteGen++;
             if (IsBuiltInBlackout)
             {
                 int target;
@@ -1599,7 +1906,15 @@ namespace VesperWindows
             {
                 if (BuiltInAvailable)
                 {
-                    int target = Math.Max(5, Math.Min(100, BuiltInBrightness + delta));
+                    if (BuiltInBrightness <= 6 && delta < 0)
+                    {
+                        double nextDim = Math.Min(0.55, ExtraDim + 0.10);
+                        SetExtraDim(nextDim);
+                        _hud.ShowToast(Theme, Loc.Get("hud.dimmer.title"), Loc.Format("hud.dimmer.subtitle", (int)Math.Round(nextDim * 100)), nextDim / 0.55);
+                        Notify();
+                        return;
+                    }
+                    int target = Math.Max(6, Math.Min(100, BuiltInBrightness + delta));
                     SetBuiltInBrightness(target, false);
                     _hud.ShowToast(Theme, Loc.Get("display.builtin.default"), target + "%", target / 100.0);
                     Notify();
@@ -1615,10 +1930,19 @@ namespace VesperWindows
                 Notify();
                 return;
             }
-            int nextBr = Math.Max(0, Math.Min(100, primary.Brightness + delta));
-            for (int i = 0; i < ExternalMonitors.Count; i++)
+            if (SyncEnabled)
             {
-                SetExternalBrightness(ExternalMonitors[i].Key, nextBr, i == 0, i == 0);
+                int nextBr = Math.Max(0, Math.Min(100, primary.Brightness + delta));
+                SetExternalBrightness(primary.Key, nextBr, true, true);
+            }
+            else
+            {
+                for (int i = 0; i < ExternalMonitors.Count; i++)
+                {
+                    ExternalMonitor em = ExternalMonitors[i];
+                    int nextBr = Math.Max(0, Math.Min(100, em.Brightness + delta));
+                    SetExternalBrightness(em.Key, nextBr, i == 0, false);
+                }
             }
             Notify();
         }
@@ -1628,19 +1952,18 @@ namespace VesperWindows
             ActivePresetId = preset.Id;
             if (ExternalMonitors.Count == 0)
             {
-                if (BuiltInAvailable) SetBuiltInBrightness(Math.Max(6, preset.Brightness), false);
+                if (BuiltInAvailable) SetBuiltInBrightness(Math.Max(6, preset.Brightness), false, false);
             }
             else
             {
                 for (int i = 0; i < ExternalMonitors.Count; i++)
                 {
                     ExternalMonitor em = ExternalMonitors[i];
-                    SetExternalBrightness(em.Key, preset.Brightness, false, i == 0 && SyncEnabled);
-                    if (em.IsDdc) SetExternalContrast(em.Key, preset.Contrast);
+                    SetExternalBrightness(em.Key, preset.Brightness, false, i == 0 && SyncEnabled, false);
+                    if (em.IsDdc) SetExternalContrast(em.Key, preset.Contrast, false);
                 }
             }
-            ExtraDim = preset.ExtraDim;
-            ApplyDimOverlays();
+            SetExtraDim(preset.ExtraDim, false);
 
             bool hasDdc = false;
             foreach (ExternalMonitor m in ExternalMonitors) { if (m.IsDdc) hasDdc = true; }
@@ -1684,30 +2007,42 @@ namespace VesperWindows
 
         private void PollBuiltInBrightness(object sender, EventArgs e)
         {
-            if (!BuiltInAvailable) return;
-            int cur;
-            if (WmiDisplayHelper.TryGetBuiltInBrightness(out cur) && Math.Abs(cur - _lastObservedBuiltIn) >= 2)
+            if (!BuiltInAvailable || _builtInPollInFlight || _isDisposed) return;
+            _builtInPollInFlight = true;
+            int expectedGen = _builtInWriteGen;
+
+            ThreadPool.QueueUserWorkItem(delegate
             {
-                _lastObservedBuiltIn = cur;
-                BuiltInBrightness = cur;
-                if (cur > 2)
+                int cur;
+                bool ok = WmiDisplayHelper.TryGetBuiltInBrightness(out cur);
+                _uiDispatcher.BeginInvoke(new Action(delegate
                 {
-                    SavedBuiltInBrightness = cur;
-                    IsBuiltInBlackout = false;
-                    if (SyncEnabled && ExternalMonitors.Count > 0)
+                    _builtInPollInFlight = false;
+                    if (_isDisposed || !BuiltInAvailable || !ok || _builtInWriteGen != expectedGen) return;
+                    if (Math.Abs(cur - _lastObservedBuiltIn) >= 2)
                     {
-                        for (int i = 0; i < ExternalMonitors.Count; i++)
+                        _lastObservedBuiltIn = cur;
+                        BuiltInBrightness = cur;
+                        if (cur > 2)
                         {
-                            SetExternalBrightness(ExternalMonitors[i].Key, cur, i == 0, false);
+                            SavedBuiltInBrightness = cur;
+                            IsBuiltInBlackout = false;
+                            if (SyncEnabled && ExternalMonitors.Count > 0)
+                            {
+                                for (int i = 0; i < ExternalMonitors.Count; i++)
+                                {
+                                    SetExternalBrightness(ExternalMonitors[i].Key, cur, i == 0, false);
+                                }
+                            }
                         }
+                        else
+                        {
+                            IsBuiltInBlackout = true;
+                        }
+                        Notify();
                     }
-                }
-                else
-                {
-                    IsBuiltInBlackout = true;
-                }
-                Notify();
-            }
+                }));
+            });
         }
 
         private void ApplyDimOverlays()
@@ -1715,13 +2050,16 @@ namespace VesperWindows
             HashSet<string> active = new HashSet<string>();
             if (ExternalMonitors.Count == 0 && BuiltInAvailable)
             {
-                NativeWin32.RECT full = new NativeWin32.RECT();
-                full.Left = 0;
-                full.Top = 0;
-                full.Right = (int)SystemParameters.PrimaryScreenWidth * 2;
-                full.Bottom = (int)SystemParameters.PrimaryScreenHeight * 2;
                 active.Add("BUILTIN");
-                _dimmer.SetDim("BUILTIN", full, ExtraDim);
+                if (_hasBuiltInBounds)
+                {
+                    _dimmer.SetDim("BUILTIN", _builtInBounds, _builtInDpiScaleX, _builtInDpiScaleY, ExtraDim);
+                }
+                else
+                {
+                    Rect primaryDip = new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+                    _dimmer.SetDimDip("BUILTIN", primaryDip, ExtraDim);
+                }
             }
             else
             {
@@ -1729,13 +2067,13 @@ namespace VesperWindows
                 {
                     active.Add(em.Key);
                     double dim = em.IsDdc ? ExtraDim : Math.Min(0.80, (1.0 - em.Brightness / 100.0) * 0.68 + ExtraDim);
-                    _dimmer.SetDim(em.Key, em.Bounds, dim);
+                    _dimmer.SetDim(em.Key, em.Bounds, em.DpiScaleX, em.DpiScaleY, dim);
                 }
             }
             _dimmer.Prune(active);
         }
 
-        private void ScheduleDdcWrite(string timerKey, IntPtr handle, byte vcp, uint value)
+        private void ScheduleDdcWrite(string timerKey, string monitorKey, byte vcp, uint value)
         {
             DispatcherTimer t;
             if (_ddcTimers.TryGetValue(timerKey, out t))
@@ -1751,14 +2089,10 @@ namespace VesperWindows
                 {
                     lock (_ddcLock)
                     {
-                        bool stillAlive = false;
-                        foreach (ExternalMonitor m in ExternalMonitors)
+                        ExternalMonitor live = FindMonitor(monitorKey);
+                        if (live != null && live.IsDdc && live.PhysicalHandle != IntPtr.Zero)
                         {
-                            if (m.PhysicalHandle == handle && handle != IntPtr.Zero) { stillAlive = true; break; }
-                        }
-                        if (stillAlive)
-                        {
-                            try { NativeWin32.SetVCPFeature(handle, vcp, value); } catch { }
+                            try { NativeWin32.SetVCPFeature(live.PhysicalHandle, vcp, value); } catch { }
                         }
                     }
                 });
@@ -1769,43 +2103,45 @@ namespace VesperWindows
 
         public void ReconcileAfterWake()
         {
-            RefreshDisplays(false);
-            if (SunsetEnabled)
+            RefreshDisplays(false, delegate
             {
-                ApplySunset(false);
-            }
-            else if (SyncEnabled)
-            {
-                if (BuiltInAvailable && !IsBuiltInBlackout)
+                if (SunsetEnabled)
                 {
-                    foreach (ExternalMonitor em in ExternalMonitors)
+                    ApplySunset(false);
+                }
+                else if (SyncEnabled)
+                {
+                    if (BuiltInAvailable && !IsBuiltInBlackout)
                     {
-                        if (Math.Abs(em.Brightness - BuiltInBrightness) >= 2)
+                        foreach (ExternalMonitor em in ExternalMonitors)
                         {
-                            SetExternalBrightness(em.Key, BuiltInBrightness, false, false);
+                            if (Math.Abs(em.Brightness - BuiltInBrightness) >= 2)
+                            {
+                                SetExternalBrightness(em.Key, BuiltInBrightness, false, false);
+                            }
                         }
                     }
-                }
-                else if (ExternalMonitors.Count >= 2)
-                {
-                    int target = ExternalMonitors[0].Brightness;
-                    for (int i = 1; i < ExternalMonitors.Count; i++)
+                    else if (ExternalMonitors.Count >= 2)
                     {
-                        if (Math.Abs(ExternalMonitors[i].Brightness - target) >= 2)
+                        int target = ExternalMonitors[0].Brightness;
+                        for (int i = 1; i < ExternalMonitors.Count; i++)
                         {
-                            SetExternalBrightness(ExternalMonitors[i].Key, target, false, false);
+                            if (Math.Abs(ExternalMonitors[i].Brightness - target) >= 2)
+                            {
+                                SetExternalBrightness(ExternalMonitors[i].Key, target, false, false);
+                            }
                         }
                     }
+                    Notify();
                 }
-                Notify();
-            }
+            });
         }
 
         public static string GetCurrentVersionString()
         {
             Version v = Assembly.GetExecutingAssembly().GetName().Version;
             if (v != null) return v.Major + "." + v.Minor + "." + v.Build;
-            return "1.3.0";
+            return "1.3.1";
         }
 
         private static long GetUnixNow()
@@ -2017,10 +2353,17 @@ namespace VesperWindows
 
         public void Cleanup()
         {
+            _isDisposed = true;
+            _refreshGeneration++;
             _sunsetTimer.Stop();
             _pollTimer.Stop();
             _updateAutoTimer.Stop();
             _updateStatusClearTimer.Stop();
+            foreach (KeyValuePair<string, DispatcherTimer> kv in _ddcTimers)
+            {
+                kv.Value.Stop();
+            }
+            _ddcTimers.Clear();
             _dimmer.ClearAll();
             _hud.Close();
             if (KeepAwake) NativeWin32.SetThreadExecutionState(NativeWin32.ES_CONTINUOUS);
@@ -2073,27 +2416,38 @@ namespace VesperWindows
 
             _ctrl.StateChanged += delegate
             {
-                if (IsVisible) RebuildUI();
+                if (IsVisible)
+                {
+                    RebuildUI();
+                    RepositionNearTray();
+                }
             };
 
             RebuildUI();
         }
 
+        private void RepositionNearTray()
+        {
+            Rect wa = SystemParameters.WorkArea;
+            Left = wa.Right - Width - 4;
+            UpdateLayout();
+            double h = ActualHeight > 20 ? ActualHeight : 380;
+            Top = wa.Bottom - h - 4;
+            if (Top < wa.Top + 4) Top = wa.Top + 4;
+        }
+
         public void ShowNearTray()
         {
             _ctrl.Theme = SystemTheme.ReadCurrent();
-            _ctrl.RefreshDisplays(false);
             RebuildUI();
 
             Rect wa = SystemParameters.WorkArea;
             Left = wa.Right - Width - 4;
             Top = wa.Bottom - 420;
             Show();
-            UpdateLayout();
-            double h = ActualHeight > 20 ? ActualHeight : 380;
-            Top = wa.Bottom - h - 4;
-            if (Top < wa.Top + 4) Top = wa.Top + 4;
+            RepositionNearTray();
             Activate();
+            _ctrl.RefreshDisplays(false);
         }
 
         public void RebuildUI()
@@ -2126,7 +2480,7 @@ namespace VesperWindows
                 Margin = new Thickness(0, 0, 6, 0)
             };
             Version ver = Assembly.GetExecutingAssembly().GetName().Version;
-            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.3.0";
+            string verLabel = ver != null ? ("v" + ver.Major + "." + ver.Minor + "." + ver.Build) : "v1.3.1";
             TextBlock titleTb = new TextBlock
             {
                 Text = "Vesper",

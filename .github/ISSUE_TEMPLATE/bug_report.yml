@@ -17,7 +17,7 @@ body:
     id: os_version
     attributes:
       label: OS & Vesper Version / 系统与 Vesper 版本
-      placeholder: "e.g. macOS 15.4 / Windows 11 24H2 · Vesper v1.2.0"
+      placeholder: "e.g. macOS 15.4 / Windows 11 24H2 · Vesper v1.3.1"
     validations:
       required: true
 

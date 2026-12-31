@@ -38,6 +38,7 @@
   - Reads the MacBook's real built-in ambient light sensor directly (`IOHIDEventSystemClient` on Apple Silicon, `AppleLMUController` on Intel) with **zero camera, Screen Recording, or Accessibility permissions**, and automatically pauses when the lid is closed (clamshell mode).
   - **5-Point Monotonic Local-Learning Curve**: Manual adjustments teach only the current lighting zone (night edits never drift daylight brightness), visualized with a live miniature curve preview and one-click Reset in Settings.
   - **Asymmetric Speed, Circadian Fusion & Pitch-Dark Relay**: Brightens briskly (`2–3s`), dims calmly (`6–10s`) to ignore passing shadows, gently blends Sunset softening (`19:30 → 23:00`) when both Sensor & Sunset are enabled, and automatically relays into Night Dimmer below `5 lx`.
+  - **Tip / 使用提示**: When using Vesper's Ambient Sensor on a MacBook, turning off macOS's built-in **Automatically adjust brightness** (*System Settings → Displays* / 系统设置 → 显示器 → 自动调节亮度) keeps both curves from competing over the built-in panel.
 - **Perceptual DDC/CI & Lockstep Multi-Screen Sync / 感知标尺硬件调光 & 多屏严格联动**: Calibrates linear external DDC/CI backlights (`γ = 1.85`) onto the same perceptual brightness scale as MacBook Liquid Retina—so identical slider percentages look visually balanced across screens and stay numerically locked in sync (`F1/F2`, menu-bar scroll, sliders, and ambient adaptation).
 - **Dynamic MCCS Input Switching / 动态输入源探测 (`0xF3`)**: Reads monitor MCCS capabilities to show each monitor's actual physical inputs (`USB-C`, `DP 1/2`, `HDMI 1/2`, etc.).
 - **Dynamic HiDPI Scaling (macOS) / 动态 HiDPI 分辨率一键切换**: Automatically discovers the best HiDPI presets for 4K, 5K, 2K, 21:9 ultrawides, portrait monitors, and notched MacBooks while preserving 120Hz/144Hz refresh rates.
@@ -65,8 +66,8 @@ Download the latest binaries from [**GitHub Releases**](https://github.com/ashen
     xattr -cr /Applications/Vesper.app
     ```
 
-### Windows 10 / 11 (`Vesper-Windows-x64.exe`)
-- Download and run `Vesper-Windows-x64.exe` directly — no installer or runtime needed.
+### Windows 10 / 11 (`Vesper-v*-Windows-x64.exe`)
+- Download and run `Vesper-v*-Windows-x64.exe` directly — no installer or runtime needed.
 - Alternatively, download `Vesper-Windows/` and double-click **`Build-Vesper.bat`** to compile `Vesper.exe` offline in ~2 seconds using Windows's built-in `.NET Framework 4.x` compiler (`csc.exe`).
 - Ensure **DDC/CI** is enabled in your external monitor's on-screen menu (OSD).
 

@@ -173,7 +173,7 @@ final class AppleSiliconDDCChannel: DDCChannelProtocol {
             usleep(45_000)
             var reply = [UInt8](repeating: 0, count: 12)
             let rc = avRead(avService, 0x37, 0x00, &reply, UInt32(reply.count))
-            if rc == KERN_SUCCESS && reply[2] == 0x02 && reply[4] == vcp {
+            if rc == KERN_SUCCESS && reply[2] == 0x02 && reply[3] == 0x00 && reply[4] == vcp {
                 let maxVal = (UInt16(reply[6]) << 8) | UInt16(reply[7])
                 let curVal = (UInt16(reply[8]) << 8) | UInt16(reply[9])
                 return (curVal, maxVal)
@@ -236,7 +236,7 @@ final class AppleSiliconDDCChannel: DDCChannelProtocol {
             }
             if !gotChunk || offset == 0xFFFF { break }
         }
-        guard !fullData.isEmpty, let str = String(data: fullData, encoding: .ascii) else { return nil }
+        guard !fullData.isEmpty, let str = String(data: fullData, encoding: .isoLatin1) else { return nil }
         let parsed = MCCSCapabilities.parse(str)
         capabilities = parsed
         return parsed
@@ -331,7 +331,7 @@ final class IntelDDCChannel: DDCChannelProtocol {
         packet[4] = 0x6E ^ packet[0] ^ packet[1] ^ packet[2] ^ packet[3]
         for _ in 0..<3 {
             if let reply = sendI2C(sendBuf: packet, replyLen: 12),
-               reply.count >= 10, reply[2] == 0x02, reply[4] == vcp {
+               reply.count >= 10, reply[2] == 0x02, reply[3] == 0x00, reply[4] == vcp {
                 let maxVal = (UInt16(reply[6]) << 8) | UInt16(reply[7])
                 let curVal = (UInt16(reply[8]) << 8) | UInt16(reply[9])
                 return (curVal, maxVal)
@@ -387,7 +387,7 @@ final class IntelDDCChannel: DDCChannelProtocol {
             }
             if !gotChunk || offset == 0xFFFF { break }
         }
-        guard !fullData.isEmpty, let str = String(data: fullData, encoding: .ascii) else { return nil }
+        guard !fullData.isEmpty, let str = String(data: fullData, encoding: .isoLatin1) else { return nil }
         let parsed = MCCSCapabilities.parse(str)
         capabilities = parsed
         return parsed
@@ -436,8 +436,10 @@ final class IntelDDCChannel: DDCChannelProtocol {
 
 // MARK: - Universal Multi-Monitor DDC Manager (Apple Silicon + Intel Mac)
 final class UniversalDDCManager {
-    private let queue = DispatchQueue(label: "com.shen.vesper.ddc", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.ashenray.vesper.ddc", qos: .userInitiated)
     private var cachedChannels: [CGDirectDisplayID: DDCChannelProtocol] = [:]
+    private var cachedTopology: [String] = []
+    private var cacheGeneration: Int = 0
 
     #if arch(arm64)
     private typealias AVCreateWithServiceFn = @convention(c) (CFAllocator?, io_service_t) -> Unmanaged<CFTypeRef>?
@@ -465,11 +467,50 @@ final class UniversalDDCManager {
         cachedChannels[displayID]
     }
 
+    func hasCachedTopology(for displays: [(id: CGDirectDisplayID, name: String)]) -> Bool {
+        let topology = displays.map { "\($0.id)-\($0.name)" }
+        return !cachedTopology.isEmpty && cachedTopology == topology
+    }
+
+    func invalidateCache() {
+        if Thread.isMainThread {
+            cacheGeneration &+= 1
+            cachedChannels.removeAll()
+            cachedTopology.removeAll()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.cacheGeneration &+= 1
+                self.cachedChannels.removeAll()
+                self.cachedTopology.removeAll()
+            }
+        }
+    }
+
     func discoverAndMap(
         displays: [(id: CGDirectDisplayID, name: String)],
         probeCapabilities: Bool,
+        forceRediscover: Bool = false,
         completion: @escaping ([CGDirectDisplayID: (channel: DDCChannelProtocol, caps: MCCSCapabilities?)]) -> Void
     ) {
+        let requestedTopology = displays.map { "\($0.id)-\($0.name)" }
+        if Thread.isMainThread,
+           !probeCapabilities,
+           !forceRediscover,
+           !cachedTopology.isEmpty,
+           requestedTopology == cachedTopology {
+            var reused: [CGDirectDisplayID: (channel: DDCChannelProtocol, caps: MCCSCapabilities?)] = [:]
+            for disp in displays {
+                if let ch = cachedChannels[disp.id] {
+                    reused[disp.id] = (ch, ch.capabilities)
+                }
+            }
+            completion(reused)
+            return
+        }
+
+        let startGen = Thread.isMainThread ? cacheGeneration : -1
+
         queue.async { [weak self] in
             guard let self else {
                 DispatchQueue.main.async { completion([:]) }
@@ -504,7 +545,7 @@ final class UniversalDDCManager {
 
                 var channelCaps: [(AppleSiliconDDCChannel, MCCSCapabilities?)] = []
                 for ch in rawChannels {
-                    let caps = (probeCapabilities || rawChannels.count > 1) ? ch.probeCapabilitiesSync() : nil
+                    let caps = probeCapabilities ? ch.probeCapabilitiesSync() : nil
                     channelCaps.append((ch, caps))
                 }
 
@@ -541,9 +582,12 @@ final class UniversalDDCManager {
 
             var newCache: [CGDirectDisplayID: DDCChannelProtocol] = [:]
             for (id, pair) in mapped { newCache[id] = pair.channel }
-            self.cachedChannels = newCache
 
             DispatchQueue.main.async {
+                if startGen < 0 || self.cacheGeneration == startGen {
+                    self.cachedChannels = newCache
+                    self.cachedTopology = requestedTopology
+                }
                 completion(mapped)
             }
         }

@@ -6,10 +6,14 @@ final class HUDWindow {
 
     private var window: NSWindow?
     private var hideWorkItem: DispatchWorkItem?
+    private var showGeneration: Int = 0
 
     func show(icon: String, title: String, progress: Double?, subtitle: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.showGeneration &+= 1
+            let gen = self.showGeneration
+
             let view = VesperHUDView(icon: icon, title: title, progress: progress, subtitle: subtitle)
             let hosting = NSHostingView(rootView: view)
             let size = CGSize(width: 268, height: progress != nil ? 76 : 58)
@@ -41,18 +45,26 @@ final class HUDWindow {
                 self.window = w
             }
 
+            self.hideWorkItem?.cancel()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.0
+                self.window?.animator().alphaValue = 1.0
+            }
             self.window?.setFrame(NSRect(origin: origin, size: size), display: true)
             self.window?.contentView = hosting
             self.window?.alphaValue = 1.0
             self.window?.orderFrontRegardless()
 
-            self.hideWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
+                guard let self, self.showGeneration == gen else { return }
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.28
-                    self?.window?.animator().alphaValue = 0.0
+                    self.window?.animator().alphaValue = 0.0
                 } completionHandler: {
-                    self?.window?.orderOut(nil)
+                    DispatchQueue.main.async {
+                        guard self.showGeneration == gen else { return }
+                        self.window?.orderOut(nil)
+                    }
                 }
             }
             self.hideWorkItem = item

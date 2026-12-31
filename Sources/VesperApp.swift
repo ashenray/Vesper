@@ -43,6 +43,7 @@ struct ControlCenterSlider: View {
     let valueText: String
     var useAccentFill: Bool = false
     var disabled: Bool = false
+    var onDragEnded: ((Double) -> Void)? = nil
     let onChange: (Double) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -132,8 +133,12 @@ struct ControlCenterSlider: View {
                         let mapped = range.lowerBound + pct * (range.upperBound - range.lowerBound)
                         onChange(mapped)
                     }
-                    .onEnded { _ in
+                    .onEnded { g in
+                        guard !disabled else { return }
                         isDragging = false
+                        let pct = max(0, min(1, Double(g.location.x / max(1, w))))
+                        let mapped = range.lowerBound + pct * (range.upperBound - range.lowerBound)
+                        onDragEnded?(mapped)
                     }
             )
         }
@@ -210,6 +215,7 @@ private struct ControlCenterModeTile: View {
     let icon: String
     let label: String
     var badgeText: String? = nil
+    var compactBadge: Bool = false
     var helpText: String? = nil
     @Binding var isOn: Bool
 
@@ -222,7 +228,7 @@ private struct ControlCenterModeTile: View {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
             isOn.toggle()
         }) {
-            HStack(spacing: 7) {
+            HStack(spacing: compactBadge ? 6 : 7) {
                 ZStack {
                     Circle()
                         .fill(
@@ -236,17 +242,37 @@ private struct ControlCenterModeTile: View {
                 }
                 .frame(width: 22, height: 22)
 
-                Text(label)
-                    .font(.system(size: 11, weight: isOn ? .semibold : .medium))
-                    .foregroundStyle(isOn ? Color.primary : Color.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                if let badge = badgeText, !badge.isEmpty {
-                    Text(badge)
-                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(isOn ? Color.accentColor : Color.secondary.opacity(0.75))
+                if compactBadge, let badge = badgeText, !badge.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(label)
+                            .font(.system(size: 10.5, weight: isOn ? .semibold : .medium))
+                            .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Text(badge)
+                            .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isOn ? Color.accentColor : Color.secondary.opacity(0.75))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(height: 22, alignment: .leading)
+                    Spacer(minLength: 0)
+                } else {
+                    Text(label)
+                        .font(.system(size: 11, weight: isOn ? .semibold : .medium))
+                        .foregroundStyle(isOn ? Color.primary : Color.secondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 2)
+                    if let badge = badgeText, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isOn ? Color.accentColor : Color.secondary.opacity(0.75))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
                 }
             }
             .padding(.horizontal, 8)
@@ -546,7 +572,7 @@ struct VesperPopoverView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.1"
     }
 
     private var sensorBadgeText: String? {
@@ -664,8 +690,9 @@ struct VesperPopoverView: View {
                             icon: "sun.max.fill",
                             value: disp.brightness,
                             range: 0...100,
-                            valueText: "\(Int(disp.brightness))%"
-                        ) { controller.setExternalBrightness($0, for: disp.id) }
+                            valueText: "\(Int(disp.brightness))%",
+                            onDragEnded: { controller.commitExternalAmbientLearn($0, for: disp.id) }
+                        ) { controller.setExternalBrightness($0, for: disp.id, deferAmbientLearn: true) }
                     }
                     .padding(12)
                     .background(
@@ -745,8 +772,9 @@ struct VesperPopoverView: View {
                             icon: "laptopcomputer",
                             value: controller.builtInBrightness,
                             range: 0...100,
-                            valueText: controller.isBuiltInBlackout ? L("builtin.off") : "\(Int(controller.builtInBrightness))%"
-                        ) { controller.setBuiltInBrightness($0) }
+                            valueText: controller.isBuiltInBlackout ? L("builtin.off") : "\(Int(controller.builtInBrightness))%",
+                            onDragEnded: { controller.commitBuiltInAmbientLearn($0) }
+                        ) { controller.setBuiltInBrightness($0, deferAmbientLearn: true) }
                     }
                     .padding(12)
                     .background(
@@ -849,7 +877,8 @@ struct VesperPopoverView: View {
                         ControlCenterModeTile(
                             icon: "sun.max.fill",
                             label: L("toggle.sensor"),
-                            badgeText: controller.ambientAutoBrightness ? sensorBadgeText : nil,
+                            badgeText: sensorBadgeText,
+                            compactBadge: true,
                             helpText: L("sensor.help"),
                             isOn: $controller.ambientAutoBrightness
                         )
@@ -1243,6 +1272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 @main
 struct VesperMain {
     static func main() {
+        DisplayController.migrateLegacyBundleIfNeeded()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
