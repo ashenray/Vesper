@@ -13,6 +13,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   meta:
@@ -41,6 +43,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
+
+      - name: Verify Info.plist Version Matches Tag
+        run: |
+          PLIST_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          EXPECTED="${TAG#v}"
+          if [[ "${PLIST_VER}" != "${EXPECTED}" ]]; then
+            echo "Version mismatch: Info.plist=${PLIST_VER}, tag=${TAG}"
+            exit 1
+          fi
 
       - name: Build Universal Binary (arm64 + x86_64, macOS 12+)
         run: |
@@ -123,6 +134,17 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          shasum -a 256 Vesper-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: release-assets/Vesper-*
+
       - name: Create or Update Release
         uses: softprops/action-gh-release@v3.1.1
         with:
@@ -155,3 +177,4 @@ jobs:
             release-assets/Vesper-*-macOS-Universal.zip
             release-assets/Vesper-*-Windows-x64.exe
             release-assets/Vesper-*-Windows.zip
+            release-assets/SHA256SUMS.txt
